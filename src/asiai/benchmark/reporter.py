@@ -495,6 +495,11 @@ def build_export_payload(
             engine_data["energy"] = energy
         if refused:
             engine_data["energy_refused"] = refused
+            if refused.startswith("provenance:"):
+                # The instrument is not trusted: no per-token or per-watt figure
+                # may outlive the refusal in the averaged fields.
+                for key in _ENERGY_DERIVED_AVERAGES:
+                    engine_data.pop(key, None)
 
         # Outliers
         outliers = data.get("outliers", [])
@@ -510,6 +515,9 @@ def build_export_payload(
                 "ttft_ms": r.get("ttft_ms", 0.0),
                 "tokens_generated": r.get("tokens_generated", 0),
                 "total_duration_ms": r.get("total_duration_ms", 0.0),
+                "prompt_tokens": r.get("prompt_tokens", 0),
+                "cached_tokens": r.get("cached_tokens"),
+                "text_chars": r.get("text_chars"),
             }
             for r in engine_results
         ]
@@ -706,6 +714,11 @@ def report_to_slots(report: dict) -> list[dict]:
 
 
 _ENERGY_REQUIRED_RAILS = frozenset({"gpu", "cpu", "dram", "dcs"})
+_ENERGY_DERIVED_AVERAGES = (
+    "avg_energy_per_token_j",
+    "avg_tok_s_per_soc_watt",
+    "avg_tok_per_sec_per_watt",
+)
 
 
 def _energy_block(runs: list[dict]) -> tuple[dict | None, str]:

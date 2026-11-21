@@ -71,6 +71,7 @@ from asiai.benchmark.output_gates import (
     truncate_text,
 )
 from asiai.collectors.system import collect_run_metadata
+from asiai.engines.base import reasoning_delta
 
 SCHEMA_VERSION = "code-v1"
 
@@ -182,7 +183,7 @@ def _cached_tokens(usage: dict[str, Any]) -> int | None:
 def _parse_nonstream_choice(choice: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]]]:
     msg = choice.get("message", {}) or {}
     text = msg.get("content") or ""
-    reasoning = (msg.get("reasoning_content") or "") + (msg.get("reasoning") or "")
+    reasoning = reasoning_delta(msg)
     acc: dict[int, ToolCall] = {}
     for i, raw_tc in enumerate(msg.get("tool_calls") or []):
         fn = raw_tc.get("function") or {}
@@ -362,9 +363,7 @@ def _chat_stream(req: urllib.request.Request, timeout: int, result: ChatResult) 
                     result.finish_reason = choice["finish_reason"]
                 delta = choice.get("delta", {}) or {}
                 text_content = delta.get("content") or ""
-                reasoning_chunk = (delta.get("reasoning_content") or "") + (
-                    delta.get("reasoning") or ""
-                )
+                reasoning_chunk = reasoning_delta(delta)
                 if text_content:
                     content_parts.append(text_content)
                 if reasoning_chunk:

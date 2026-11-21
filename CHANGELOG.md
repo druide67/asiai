@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Gate `sampling_not_applied`** (agentic): red when the temperature is positive, no seed is set and two runs sent the same prompt return identical outputs.
+- **Exports carry more per-run evidence**: `text_chars` (content length before truncation) in agentic and standard runs, `prompt_tokens` and `cached_tokens` in standard `raw_runs`, `session_nonce` in agentic exports.
+
+### Changed
+
+- **Agentic: one session per repetition.** A session line (random token, repetition index) heads every system message, so no cache serves one repetition from another. Prompts within a repetition are unchanged and grow by a few tokens.
+- **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX and Rapid-MLX (Homebrew keg of the running process, or its virtualenv when the package predates the process); the installed version stays the fallback.
+
+### Fixed
+
+- **`other_engines_resident` never reports the process listening on the measured port**, whatever engine name the run was given.
+- **Reasoning is counted once** when an engine streams both `reasoning_content` and `reasoning` in one delta (agentic, standard, burst, code).
+- **No per-token or per-watt average survives a provenance refusal**: `avg_energy_per_token_j`, `avg_tok_s_per_soc_watt` and `avg_tok_per_sec_per_watt` are dropped with the `energy` block.
+
 ## [1.34.0](https://github.com/druide67/asiai/compare/v1.33.0...v1.34.0) — 2026-09-15
 
 ### Added

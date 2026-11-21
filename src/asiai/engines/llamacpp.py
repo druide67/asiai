@@ -10,6 +10,7 @@ import logging
 import os
 import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.detect import http_get_json
 from asiai.engines.openai_compat import OpenAICompatEngine
 
@@ -35,6 +36,9 @@ class LlamaCppEngine(OpenAICompatEngine):
             build_info = data.get("build_info", {})
             if isinstance(build_info, dict) and "version" in build_info:
                 return build_info["version"]
+        running = running_engine_version(self.base_url, ("llama.cpp",))
+        if running:
+            return running
         # Fallback: brew
         try:
             out = subprocess.run(

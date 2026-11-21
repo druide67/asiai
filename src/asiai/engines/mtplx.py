@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.openai_compat import OpenAICompatEngine
 
 logger = logging.getLogger("asiai.engines.mtplx")
@@ -43,6 +44,9 @@ class MtplxEngine(OpenAICompatEngine):
                 return m.group(1)
         except Exception:
             pass
+        running = running_engine_version(self.base_url, ("mtplx",))
+        if running:
+            return running
         try:
             out = subprocess.run(
                 ["brew", "list", "--versions", "mtplx"],

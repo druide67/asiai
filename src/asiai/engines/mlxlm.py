@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.openai_compat import OpenAICompatEngine
 
 logger = logging.getLogger("asiai.engines.mlxlm")
@@ -26,7 +27,10 @@ class MlxLmEngine(OpenAICompatEngine):
         return "mlxlm"
 
     def version(self) -> str:
-        """Return mlx-lm version via ``brew list --versions mlx-lm``."""
+        """Version of the serving process, else ``brew list --versions mlx-lm``."""
+        running = running_engine_version(self.base_url, ("mlx-lm",), ("mlx_lm",))
+        if running:
+            return running
         try:
             out = subprocess.run(
                 ["brew", "list", "--versions", "mlx-lm"],

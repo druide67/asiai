@@ -493,6 +493,16 @@ def from_agentic(payload: dict) -> BenchResult:
         if comparable is None:
             comparable = not thinking.get("reasoning_detected")
         gates.append(Gate("thinking", bool(comparable), _fmt(status)))
+    sampling = gates_block.get("sampling") or {}
+    if sampling:
+        groups = sampling.get("identical_groups") or []
+        gates.append(
+            Gate(
+                "sampling_not_applied",
+                not sampling.get("detected"),
+                f"{len(groups)} group(s) of identical outputs" if groups else "",
+            )
+        )
     others = gates_block.get("other_engines_resident")
     if others is not None:
         names = ", ".join(sorted({o.get("engine", "?") for o in others}))
@@ -1133,6 +1143,7 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
             "thermal",
             "thinking",
             "other_engines_resident",
+            "sampling_not_applied",
         }
     ),
 }

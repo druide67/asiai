@@ -725,6 +725,7 @@ _AGENTIC_FULL_GATES = {
     "thermal": {"observed": True, "throttled": True, "min_speed_limit": 50},
     "thinking": {"status": "off_ignored", "comparable": False},
     "other_engines_resident": [{"engine": "ollama"}],
+    "sampling": {"detected": True, "identical_groups": [{"repeat": 0, "phases": ["cold", "warm"]}]},
 }
 
 

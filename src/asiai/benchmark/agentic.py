@@ -16,6 +16,10 @@ Protocol:
     Run 7 (long-context)  sys=SYS_A   user=USER_L   max=200
     Run 8 (long-prefix)   sys=SYS_A   user=USER_L   max=200   (cache hit on USER_L)
 
+Every system message starts with a session line unique to the repetition, so
+repetitions never share a cache entry; within one repetition the prompts above
+are sent as written.
+
 The protocol relies on cached_tokens reported by the engine's streaming
 ``usage.prompt_tokens_details.cached_tokens`` field when available (llama.cpp
 and mlx-lm expose it; vllm-mlx, omlx, LM Studio do not — for those a TTFT
@@ -30,11 +34,13 @@ Verdict for prefix_cache_reuse:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -65,6 +71,7 @@ from asiai.benchmark.quality_gates import (
     summarize_thermal,
 )
 from asiai.collectors.system import collect_run_metadata
+from asiai.engines.base import reasoning_delta
 
 logger = logging.getLogger("asiai.benchmark.agentic")
 
@@ -127,6 +134,8 @@ class AgenticRun:
     finish_reason: str | None = None  # SSE finish_reason ('stop' | 'length' | None)
     repeat: int = 0  # 0-based protocol repetition index (for >=5-run variance)
     text: str = ""  # truncated user-facing content (for output-validity gates)
+    text_chars: int = 0  # content length before truncation
+    text_sha256_16: str = ""  # digest of the untruncated content (sampling gate)
     reasoning_chars: int = 0  # reasoning_content streamed (for the enable_thinking guard)
     sys_chars: int = 0
     user_chars: int = 0
@@ -248,9 +257,7 @@ def _do_single_run(
                     # Both contribute to TTFT (first token emitted server-side);
                     # only the user-facing content is kept for the output gate.
                     text_content = delta.get("content") or ""
-                    reasoning_chunk = (delta.get("reasoning_content") or "") + (
-                        delta.get("reasoning") or ""
-                    )
+                    reasoning_chunk = reasoning_delta(delta)
                     content = text_content + reasoning_chunk
                     if text_content:
                         content_parts.append(text_content)
@@ -283,7 +290,10 @@ def _do_single_run(
     run.wall_total_ms = int(t_end * 1000)
     run.ttft_ms = int(first_token_time * 1000) if first_token_time else None
     run.finish_reason = finish_reason
-    run.text = truncate_text("".join(content_parts))
+    full_text = "".join(content_parts)
+    run.text = truncate_text(full_text)
+    run.text_chars = len(full_text)
+    run.text_sha256_16 = hashlib.sha256(full_text.encode()).hexdigest()[:16] if full_text else ""
     run.reasoning_chars = reasoning_chars
 
     completion_tokens = (last_usage or {}).get("completion_tokens", completion_chunks)
@@ -663,6 +673,58 @@ def _summarize_thinking(
     }
 
 
+# Runs sent the exact same prompt: within one repetition, phases sharing a
+# (system, user) pair. Identical outputs there at temperature > 0 mean the
+# engine did not sample.
+_SAMPLING_MIN_CHARS = 200
+
+
+def _summarize_sampling(
+    runs: list[AgenticRun], extra_body: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Gate: was a positive temperature actually applied?
+
+    status: ``greedy`` (temperature 0), ``seeded`` (a seed makes identical
+    outputs legitimate), ``not_applied`` (same prompt, identical long outputs),
+    ``applied`` otherwise, ``unknown`` when no pair of runs shares a prompt.
+    """
+    body = extra_body or {}
+    try:
+        temperature = float(body.get("temperature", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        temperature = 0.0
+    out: dict[str, Any] = {"temperature": temperature, "identical_groups": []}
+    if temperature <= 0:
+        return {**out, "status": "greedy", "detected": False}
+    if body.get("seed") is not None:
+        return {**out, "status": "seeded", "detected": False}
+
+    prompt_of = {p.name: (p.sys_msg, p.user_msg) for p in PHASES}
+    groups: dict[tuple[Any, ...], list[AgenticRun]] = {}
+    for r in runs:
+        if r.error is None and r.text_chars >= _SAMPLING_MIN_CHARS and r.text_sha256_16:
+            groups.setdefault((r.repeat, prompt_of.get(r.phase, r.phase)), []).append(r)
+    compared = 0
+    for (repeat, _), members in groups.items():
+        if len(members) < 2:
+            continue
+        compared += 1
+        by_digest: dict[str, list[str]] = {}
+        for r in members:
+            by_digest.setdefault(r.text_sha256_16, []).append(r.phase)
+        for phases in by_digest.values():
+            if len(phases) > 1:
+                out["identical_groups"].append({"repeat": repeat, "phases": phases})
+    detected = bool(out["identical_groups"])
+    status = "not_applied" if detected else ("applied" if compared else "unknown")
+    return {**out, "status": status, "detected": detected}
+
+
+def _session_tag(nonce: str, repeat_idx: int) -> str:
+    """Line prepended to the system message: one distinct session per repetition."""
+    return f"[bench session {nonce}-{repeat_idx}]\n"
+
+
 def run_agentic_bench(
     base_url: str,
     engine_name: str,
@@ -680,6 +742,7 @@ def run_agentic_bench(
     engine_version: str = "",
     on_repeat: Any = None,
     api_key: str | None = None,
+    session_nonce: str | None = None,
 ) -> dict[str, Any]:
     """Execute the 8-run agentic protocol against ``base_url``.
 
@@ -710,6 +773,10 @@ def run_agentic_bench(
             otherwise repeats 2..N start with the prefix cache already warmed
             by the previous repetition, biasing the cold/prefix verdict. When
             no restart is wired, ``cold_warm_repeats`` flags the contamination.
+        session_nonce: Token mixed into every system message, with the
+            repetition index, so no repetition (or earlier campaign) can be
+            served from a cache entry left by another. Random when None; pin it
+            only to measure a cache surviving a restart on purpose.
 
     Returns the result dict with ``schema_version``, ``runs``, ``repeats``,
     ``phase_stats``, ``prefix_cache_reuse_verdict``, ``quality_gates``, and
@@ -723,7 +790,10 @@ def run_agentic_bench(
         selected = [p for p in selected if p.name in allowed]
 
     duplicates = [] if skip_quality_gates else check_duplicate_processes(engine_name)
-    other_engines = [] if skip_quality_gates else check_other_engines_resident(engine_name)
+    other_engines = (
+        [] if skip_quality_gates else check_other_engines_resident(engine_name, base_url=base_url)
+    )
+    nonce = session_nonce or uuid.uuid4().hex[:12]
 
     runs: list[AgenticRun] = []
     started = int(time.time())
@@ -755,7 +825,7 @@ def run_agentic_bench(
                     base_url=base_url,
                     model=model,
                     phase_name=phase.name,
-                    sys_msg=phase.sys_msg,
+                    sys_msg=_session_tag(nonce, repeat_idx) + phase.sys_msg,
                     user_msg=phase.user_msg,
                     max_tokens=phase.max_tokens,
                     timeout=timeout,
@@ -787,6 +857,7 @@ def run_agentic_bench(
         "thermal": summarize_thermal(runs),
         "output_validity": _summarize_output(runs),
         "thinking": _summarize_thinking(runs, extra_body),
+        "sampling": _summarize_sampling(runs, extra_body),
     }
     if watcher is not None:
         mw = watcher.result
@@ -814,6 +885,7 @@ def run_agentic_bench(
         "quality_gates": quality_gates,
         "extra_body": extra_body or {},
         "repeats": max(1, repeats),
+        "session_nonce": nonce,
         # True when repeats>1 ran without an inter-repeat restart: the cold
         # phase of repeats 2..N was warmed by the previous repetition, so the
         # prefix-cache verdict rests on repeat 0's cold run only.

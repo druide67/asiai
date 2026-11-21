@@ -583,6 +583,8 @@ def _run_single(
             "tok_per_sec": gen.tok_per_sec,
             "tokens_source": gen.tokens_source,
             "prompt_tokens": gen.prompt_tokens,
+            "cached_tokens": gen.cached_tokens,
+            "text_chars": len(gen.text),
             "prefill_tok_s": gen.prefill_tok_s,
             # Gate the visible content when there is any; fall back to the
             # reasoning text only when content is empty — with a

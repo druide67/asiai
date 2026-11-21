@@ -683,6 +683,73 @@ def find_engine_process_by_url(engine_name: str | None, base_url: str | None) ->
     return collect_process_by_pid(_pid_listening_on_port(port)) if port else None
 
 
+def _ps_field(pid: int, field: str) -> str:
+    try:
+        return subprocess.run(
+            ["ps", "-o", f"{field}=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout.strip()
+    except Exception:
+        return ""
+
+
+def running_engine_version(
+    base_url: str | None, formulas: tuple[str, ...] = (), dists: tuple[str, ...] = ()
+) -> str:
+    """Version of the process serving ``base_url``, read from the process itself.
+
+    The installed binary can be newer than the server still running. Two
+    unprivileged readings, else ``""``: the Homebrew keg in the process's
+    command line or mapped executable, then a ``dist-info`` in the virtualenv
+    it runs from — refused when installed after the process started.
+    """
+    if not base_url:
+        return ""
+    from asiai.engines.detect import extract_port
+
+    port = extract_port(base_url)
+    pid = _pid_listening_on_port(port) if port else None
+    if not pid:
+        return ""
+    command = _ps_field(pid, "command")
+    if not isinstance(command, str) or not command:
+        return ""
+    if formulas:
+        try:
+            mapped = subprocess.run(
+                ["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout
+        except Exception:
+            mapped = ""
+        names = "|".join(re.escape(f) for f in formulas)
+        m = re.search(rf"/Cellar/(?:{names})/([^/\s]+)/", f"{command}\n{mapped}")
+        if m:
+            return m.group(1)
+    if dists:
+        try:
+            started = time.mktime(time.strptime(_ps_field(pid, "lstart"), "%a %b %d %H:%M:%S %Y"))
+        except (ValueError, OverflowError):
+            return ""
+        for token in command.split():
+            if not token.startswith("/") or "/bin/" not in token:
+                continue
+            prefix = Path(token.split("/bin/", 1)[0])
+            for dist in dists:
+                found = sorted(prefix.glob(f"lib/python*/site-packages/{dist}-*.dist-info"))
+                if len(found) != 1:
+                    continue
+                if found[0].stat().st_mtime > started:
+                    return ""
+                return found[0].name[len(dist) + 1 : -len(".dist-info")]
+    return ""
+
+
 def collect_uptime() -> int:
     """System uptime in seconds via sysctl kern.boottime."""
     try:

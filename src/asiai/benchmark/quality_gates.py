@@ -307,7 +307,9 @@ def check_duplicate_processes(engine_name: str) -> list[dict[str, str]]:
     return independent if len(independent) > 1 else []
 
 
-def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
+def check_other_engines_resident(
+    target_engine: str, base_url: str | None = None
+) -> list[dict[str, str]]:
     """Return inference engines OTHER than the target that have a live process.
 
     SOLO discipline: only the engine under test should be resident. A second
@@ -317,6 +319,9 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
     never raises. The target engine and its aliases (e.g. llamacpp / llamacpp-aux
     share one ``_engine_match_key``) are excluded; PIDs are de-duplicated so a
     pattern shared by two registry entries is reported once.
+
+    With ``base_url``, the process listening on the measured port is the engine
+    under test whatever name it was given, and is never reported.
     """
     target_key = _engine_match_key(target_engine)
     try:
@@ -340,6 +345,12 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
         for e in (_engine_process_entry(ln, pattern) for ln in lines)
         if e
     }
+    from asiai.engines.detect import extract_port
+
+    port = extract_port(base_url) if base_url else None
+    listener = _system._pid_listening_on_port(port) if port else None
+    if listener:
+        target_pids.add(str(listener))
 
     found: list[dict[str, str]] = []
     seen_pids: set[str] = set()
@@ -354,6 +365,8 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
             if entry is None or entry["pid"] in seen_pids:
                 continue
             seen_pids.add(entry["pid"])
+            if listener and entry["pid"] == str(listener):
+                continue
             if _descends_from(entry["pid"], target_pids, parent):
                 logger.debug(
                     "tolerated %s pid=%s: runtime delegated by %s",

@@ -1,0 +1,415 @@
+"""Session isolation, sampling gate, measured-port identity, export fields."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from unittest.mock import patch
+
+import pytest
+
+from asiai.benchmark import agentic as ag
+from asiai.benchmark.quality_gates import check_other_engines_resident
+from asiai.benchmark.result_model import build_result
+from asiai.collectors import system
+from asiai.engines.base import reasoning_delta
+from asiai.engines.mlxlm import MlxLmEngine
+
+# --- one reasoning field per delta ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "delta, expected",
+    [
+        ({"reasoning_content": "think"}, "think"),
+        ({"reasoning": "think"}, "think"),
+        ({"reasoning_content": "think", "reasoning": "think"}, "think"),
+        ({"reasoning_content": "", "reasoning": "think"}, "think"),
+        ({"content": "answer"}, ""),
+    ],
+)
+def test_reasoning_delta_takes_one_field(delta, expected):
+    assert reasoning_delta(delta) == expected
+
+
+class _Stream:
+    def __init__(self, chunks):
+        self._lines = [b"data: " + json.dumps(c).encode() + b"\n" for c in chunks]
+        self._lines.append(b"data: [DONE]\n")
+
+    def __enter__(self):
+        return iter(self._lines)
+
+    def __exit__(self, *a):
+        return False
+
+
+def _single_run(chunks):
+    with patch("asiai.benchmark.agentic.urllib.request.urlopen", return_value=_Stream(chunks)):
+        return ag._do_single_run(
+            base_url="http://x",
+            model="m",
+            phase_name="cold",
+            sys_msg="s",
+            user_msg="u",
+            max_tokens=8,
+        )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [("reasoning_content",), ("reasoning",), ("reasoning_content", "reasoning")],
+)
+def test_reasoning_chars_counted_once_whatever_the_field(fields):
+    chunks = [{"choices": [{"delta": {f: "abcde" for f in fields}}]} for _ in range(3)]
+    chunks.append({"choices": [{"delta": {"content": "ok"}}]})
+    assert _single_run(chunks).reasoning_chars == 15
+
+
+# --- content length before truncation --------------------------------------
+
+
+def test_text_chars_and_digest_cover_the_untruncated_content():
+    long_a = [{"choices": [{"delta": {"content": "a" * 1500}}]} for _ in range(2)]
+    long_b = long_a[:1] + [{"choices": [{"delta": {"content": "a" * 1499 + "b"}}]}]
+    run_a, run_b = _single_run(long_a), _single_run(long_b)
+    assert len(run_a.text) == 2000 and run_a.text_chars == 3000
+    # Same first 2000 characters, different tail: only the digest tells them apart.
+    assert run_a.text == run_b.text and run_a.text_sha256_16 != run_b.text_sha256_16
+
+
+# --- one session per repetition ---------------------------------------------
+
+
+def _prompts_sent(**kwargs):
+    sent = []
+
+    def fake_run(**kw):
+        sent.append((kw["phase_name"], kw["sys_msg"], kw["user_msg"]))
+        return ag.AgenticRun(phase=kw["phase_name"])
+
+    with (
+        patch("asiai.benchmark.agentic._do_single_run", side_effect=fake_run),
+        patch("asiai.benchmark.agentic.time.sleep"),
+    ):
+        out = ag.run_agentic_bench(
+            base_url="http://x",
+            engine_name="e",
+            model="m",
+            pause=0,
+            skip_quality_gates=True,
+            **kwargs,
+        )
+    return sent, out
+
+
+def test_no_repetition_resends_a_prompt_of_another():
+    sent, out = _prompts_sent(repeats=3)
+    n = len(ag.PHASES)
+    reps = [{(s, u) for _, s, u in sent[i * n : (i + 1) * n]} for i in range(3)]
+    assert not (reps[0] & reps[1]) and not (reps[1] & reps[2]) and not (reps[0] & reps[2])
+    assert out["session_nonce"] and out["session_nonce"] in sent[0][1]
+
+
+def test_replay_and_prefix_phases_keep_their_shared_prompt_within_a_repetition():
+    sent, _ = _prompts_sent(repeats=2)
+    n = len(ag.PHASES)
+    for rep in (sent[:n], sent[n:]):
+        by = {phase: (s, u) for phase, s, u in rep}
+        assert by["cold"] == by["warm"] == by["prefix-test-2"]
+        assert by["long-context"] == by["long-prefix"]
+        # Same system message on every SYS_A phase: the prefix is still shared.
+        assert by["cold"][0] == by["prefix-test-1"][0] == by["prefix-test-3"][0]
+        assert by["cold-prefix"][0] != by["cold"][0]
+
+
+def test_session_nonce_is_random_unless_pinned():
+    a, _ = _prompts_sent()
+    b, _ = _prompts_sent()
+    assert a[0][1] != b[0][1]
+    c, _ = _prompts_sent(session_nonce="pinned")
+    d, _ = _prompts_sent(session_nonce="pinned")
+    assert c == d
+
+
+# --- sampling gate ------------------------------------------------------------
+
+
+def _run(phase, repeat, digest, chars=900, error=None):
+    return ag.AgenticRun(
+        phase=phase, repeat=repeat, text_sha256_16=digest, text_chars=chars, error=error
+    )
+
+
+def test_sampling_gate_flags_identical_outputs_for_one_prompt():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "aa"), _run("prefix-test-2", 0, "bb")]
+    g = ag._summarize_sampling(runs, {"temperature": 1.0})
+    assert g["detected"] and g["status"] == "not_applied"
+    assert g["identical_groups"] == [{"repeat": 0, "phases": ["cold", "warm"]}]
+
+
+def test_sampling_gate_passes_when_outputs_differ():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "bb"), _run("prefix-test-2", 0, "cc")]
+    g = ag._summarize_sampling(runs, {"temperature": 0.7})
+    assert not g["detected"] and g["status"] == "applied"
+
+
+@pytest.mark.parametrize(
+    "extra_body, status",
+    [(None, "greedy"), ({"temperature": 0}, "greedy"), ({"temperature": 1.0, "seed": 7}, "seeded")],
+)
+def test_sampling_gate_expects_identical_outputs_when_greedy_or_seeded(extra_body, status):
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "aa")]
+    g = ag._summarize_sampling(runs, extra_body)
+    assert not g["detected"] and g["status"] == status
+
+
+def test_sampling_gate_ignores_short_failed_and_unpaired_runs():
+    runs = [
+        _run("cold", 0, "aa", chars=20),
+        _run("warm", 0, "aa", chars=20),
+        _run("long-context", 0, "cc"),
+        _run("long-prefix", 0, "cc", error="HTTP 500"),
+        _run("cold", 1, "dd"),
+        _run("prefix-test-1", 1, "dd"),  # different prompt: not comparable
+    ]
+    g = ag._summarize_sampling(runs, {"temperature": 1.0})
+    assert not g["detected"] and g["status"] == "unknown"
+
+
+def test_sampling_gate_reaches_the_result_and_can_fail():
+    payload = {
+        "schema_version": ag.SCHEMA_VERSION,
+        "engine": "e",
+        "model": "m",
+        "runs": [],
+        "phase_stats": {},
+        "quality_gates": {
+            "sampling": {
+                "detected": True,
+                "status": "not_applied",
+                "identical_groups": [{"repeat": 0, "phases": ["cold", "warm"]}],
+            }
+        },
+    }
+    gates = {g.name: g for g in build_result("agentic", payload).gates}
+    assert gates["sampling_not_applied"].passed is False
+    payload["quality_gates"]["sampling"] = {"detected": False, "status": "applied"}
+    gates = {g.name: g for g in build_result("agentic", payload).gates}
+    assert gates["sampling_not_applied"].passed is True
+
+
+# --- the process on the measured port is never "another engine" -------------
+
+
+def _ps(rows):
+    out = "  PID  PPID COMMAND\n" + "\n".join(f"{p} {pp} {c}" for p, pp, c in rows) + "\n"
+    return type("R", (), {"stdout": out})()
+
+
+_VLM = ("500", "1", "/venv/bin/python -m mlx_vlm.server --port 8017")
+
+
+def test_measured_engine_under_another_name_is_reported_without_the_port():
+    """The defect: the label says mlx-lm, the process is mlx-vlm."""
+    with patch("asiai.benchmark.quality_gates.subprocess.run", return_value=_ps([_VLM])):
+        found = check_other_engines_resident("mlxlm")
+    assert [f["engine"] for f in found] == ["mlxvlm"]
+
+
+def test_process_listening_on_the_measured_port_is_not_another_engine():
+    with (
+        patch("asiai.benchmark.quality_gates.subprocess.run", return_value=_ps([_VLM])),
+        patch.object(system, "_pid_listening_on_port", return_value=500) as listening,
+    ):
+        assert check_other_engines_resident("mlxlm", base_url="http://127.0.0.1:8017") == []
+    listening.assert_called_once_with(8017)
+
+
+def test_port_identity_does_not_hide_a_real_second_engine():
+    rows = [_VLM, ("600", "1", "/opt/homebrew/bin/llama-server --port 8080")]
+    with (
+        patch("asiai.benchmark.quality_gates.subprocess.run", return_value=_ps(rows)),
+        patch.object(system, "_pid_listening_on_port", return_value=500),
+    ):
+        found = check_other_engines_resident("mlxlm", base_url="http://127.0.0.1:8017")
+    assert [f["pid"] for f in found] == ["600"]
+
+
+# --- standard export: prompt and cache tokens per run -----------------------
+
+
+def _std_run(idx, **over):
+    r = {
+        "ts": 1000 + idx,
+        "engine": "mtplx",
+        "model": "m",
+        "prompt_type": "code",
+        "tok_per_sec": 50.0,
+        "ttft_ms": 100.0,
+        "tokens_generated": 101,
+        "tokens_source": "usage",
+        "total_duration_ms": 2000.0,
+        "run_index": idx,
+        "prompt_tokens": 32000,
+        "cached_tokens": 31990,
+        "text_chars": 4200,
+        "soc_watts": 40.0,
+        "tok_s_per_soc_watt": 1.25,
+        "power_watts": 30.0,
+        "tok_per_sec_per_watt": 1.6,
+        "energy_per_token_j": 0.8,
+        "run_energy_joules": 80.0,
+        "interval_s": 2.0,
+        "energy_rails": ["ane", "cpu", "dcs", "dram", "gpu"],
+        "thermal_speed_limit": 100,
+    }
+    r.update(over)
+    return r
+
+
+def _export(runs):
+    from asiai.benchmark.reporter import aggregate_results, build_export_payload
+
+    return build_export_payload(runs, aggregate_results(runs))["benchmark"]["engines"]["mtplx"]
+
+
+def test_standard_raw_runs_carry_prompt_cache_and_content_length():
+    raw = _export([_std_run(0), _std_run(1, cached_tokens=None)])["raw_runs"]
+    assert raw[0]["prompt_tokens"] == 32000 and raw[0]["cached_tokens"] == 31990
+    assert raw[0]["text_chars"] == 4200
+    assert raw[1]["cached_tokens"] is None  # not reported is not zero
+
+
+def test_openai_stream_reports_cached_tokens():
+    chunks = [
+        {"choices": [{"delta": {"content": "a"}}]},
+        {
+            "choices": [{"delta": {"content": "b"}}],
+            "usage": {
+                "completion_tokens": 2,
+                "prompt_tokens": 900,
+                "prompt_tokens_details": {"cached_tokens": 850},
+            },
+        },
+    ]
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def __iter__(self):
+            return iter([f"data: {json.dumps(c)}\n".encode() for c in chunks])
+
+    with patch("asiai.engines.openai_compat.urlopen", return_value=_Resp()):
+        result = MlxLmEngine("http://localhost:1").generate("m", "hi", 8)
+    assert result.prompt_tokens == 900 and result.cached_tokens == 850
+
+
+# --- no per-token or per-watt average once provenance is refused ------------
+
+_DERIVED = ("avg_energy_per_token_j", "avg_tok_s_per_soc_watt", "avg_tok_per_sec_per_watt")
+
+
+def test_derived_energy_averages_are_published_when_energy_is_accepted():
+    e = _export([_std_run(0), _std_run(1)])
+    assert "energy_refused" not in e and all(k in e for k in _DERIVED)
+
+
+def test_provenance_refusal_removes_derived_energy_averages():
+    e = _export([_std_run(0), _std_run(1, energy_rails=["cpu", "dcs", "dram"])])
+    assert e["energy_refused"].startswith("provenance:")
+    assert not any(k in e for k in _DERIVED)
+
+
+def test_thermal_refusal_keeps_the_averages_as_diagnostics():
+    e = _export([_std_run(0, thermal_speed_limit=50), _std_run(1, thermal_speed_limit=60)])
+    assert e["energy_refused"].startswith("thermal:")
+    assert all(k in e for k in _DERIVED)
+
+
+# --- engine version read from the serving process ---------------------------
+
+
+def _fake_process(command, mapped="", lstart="Sat Nov 21 18:05:00 2026"):
+    def run(argv, **kw):
+        if argv[0] == "lsof":
+            out = mapped
+        elif "command=" in argv:
+            out = command
+        else:
+            out = lstart
+        return type("R", (), {"stdout": out})()
+
+    return run
+
+
+def _version(run, **kw):
+    with (
+        patch.object(system, "_pid_listening_on_port", return_value=4242),
+        patch("asiai.collectors.system.subprocess.run", side_effect=run),
+    ):
+        return system.running_engine_version("http://127.0.0.1:8017", **kw)
+
+
+def test_running_version_from_the_keg_in_the_command_line():
+    cmd = "/opt/homebrew/Cellar/mlx-lm/0.31.3_2/libexec/bin/python -m mlx_lm.server"
+    assert _version(_fake_process(cmd), formulas=("mlx-lm",)) == "0.31.3_2"
+
+
+def test_running_version_from_the_mapped_executable():
+    """Launched through a symlink: only the mapped file names the keg."""
+    mapped = "p4242\nfcwd\nn/opt/homebrew/Cellar/llama.cpp/0.4.1/bin/llama-server\n"
+    run = _fake_process("/opt/homebrew/bin/llama-server --port 8017", mapped)
+    assert _version(run, formulas=("llama.cpp",)) == "0.4.1"
+
+
+def test_running_version_ignores_another_formula_keg():
+    mapped = "n/opt/homebrew/Cellar/openssl@3/3.5.0/lib/libssl.dylib\n"
+    run = _fake_process("/opt/homebrew/bin/llama-server", mapped)
+    assert _version(run, formulas=("llama.cpp",)) == ""
+
+
+def _venv_with(tmp_path, dist_info):
+    site = tmp_path / "venv" / "lib" / "python3.12" / "site-packages"
+    (site / dist_info).mkdir(parents=True)
+    return tmp_path / "venv", site / dist_info
+
+
+def test_running_version_from_the_process_virtualenv(tmp_path):
+    venv, info = _venv_with(tmp_path, "mlx_vlm-0.8.0.dist-info")
+    old = time.mktime(time.strptime("2026-11-01", "%Y-%m-%d"))
+    os.utime(info, (old, old))
+    run = _fake_process(f"{venv}/bin/python -m mlx_vlm.server --port 8017")
+    assert _version(run, dists=("mlx_vlm",)) == "0.8.0"
+
+
+def test_package_installed_after_the_process_started_proves_nothing(tmp_path):
+    venv, info = _venv_with(tmp_path, "mlx_vlm-0.9.0.dist-info")
+    new = time.mktime(time.strptime("2026-11-21 19:00:00", "%Y-%m-%d %H:%M:%S"))
+    os.utime(info, (new, new))
+    run = _fake_process(f"{venv}/bin/python -m mlx_vlm.server --port 8017")
+    assert _version(run, dists=("mlx_vlm",)) == ""
+
+
+def test_running_version_empty_without_a_listener():
+    with patch.object(system, "_pid_listening_on_port", return_value=None):
+        assert system.running_engine_version("http://127.0.0.1:8017", ("mlx-lm",)) == ""
+
+
+def test_adapter_prefers_the_running_version_over_the_installed_one():
+    brew = type("R", (), {"stdout": "mlx-lm 0.32.2"})()
+    with (
+        patch("asiai.engines.mlxlm.running_engine_version", return_value="0.31.3_2"),
+        patch("asiai.engines.mlxlm.subprocess.run", return_value=brew),
+    ):
+        assert MlxLmEngine("http://localhost:8017").version() == "0.31.3_2"
+    with (
+        patch("asiai.engines.mlxlm.running_engine_version", return_value=""),
+        patch("asiai.engines.mlxlm.subprocess.run", return_value=brew),
+    ):
+        assert MlxLmEngine("http://localhost:8017").version() == "0.32.2"

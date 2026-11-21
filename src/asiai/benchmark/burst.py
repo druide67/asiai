@@ -60,6 +60,7 @@ from asiai.benchmark.quality_gates import (
     check_duplicate_processes,
 )
 from asiai.collectors.system import collect_run_metadata, collect_thermal
+from asiai.engines.base import reasoning_delta
 
 logger = logging.getLogger("asiai.benchmark.burst")
 
@@ -314,11 +315,7 @@ def _do_one_call_streaming(
                 # thinking mode; both count toward first-token-emitted, but only
                 # user-facing content is kept for the arithmetic gate.
                 text_content = delta.get("content") or ""
-                content = (
-                    text_content
-                    + (delta.get("reasoning_content") or "")
-                    + (delta.get("reasoning") or "")
-                )
+                content = text_content + reasoning_delta(delta)
                 if text_content:
                     content_parts.append(text_content)
                 if content and first_token_time is None:
