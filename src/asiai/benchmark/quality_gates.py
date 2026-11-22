@@ -52,53 +52,59 @@ def summarize_sampling(
     """Did the engine honour the requested temperature?
 
     ``samples`` are ``(prompt_key, label, text_chars, digest)``; runs sharing a
-    ``prompt_key`` were sent the exact same prompt. status: ``not_applied``
-    (positive temperature, identical long outputs), ``applied``, ``unknown``
-    (positive temperature, no two runs share a prompt: nothing was judged),
-    ``seeded``, ``greedy`` (temperature 0; ``deterministic`` says whether the
-    outputs matched, ``None`` when no pair was compared) and ``unspecified``
-    (no temperature sent: the engine's default applies).
+    ``prompt_key`` were sent the exact same prompt. The bench sends temperature
+    0 unless ``extra_body`` overrides it. status: ``not_applied`` (positive
+    temperature, identical long outputs), ``applied``, ``unknown`` (positive
+    temperature, no two long outputs share a prompt: nothing was judged),
+    ``seeded``, and ``greedy`` (temperature 0; ``deterministic`` says whether
+    outputs of any length matched, ``None`` when no pair was compared).
     """
     body = extra_body or {}
-    raw = body.get("temperature")
     try:
-        temperature = None if raw is None else float(raw)
+        temperature = float(body.get("temperature", 0.0) or 0.0)
     except (TypeError, ValueError):
-        temperature = None
+        temperature = 0.0
     groups: dict[Any, dict[str, list[str]]] = {}
+    long_groups: dict[Any, dict[str, list[str]]] = {}
     for key, label, chars, digest in samples:
-        if chars >= SAMPLING_MIN_CHARS and digest:
-            groups.setdefault(key, {}).setdefault(digest, []).append(label)
-    compared = 0
-    identical: list[dict[str, Any]] = []
-    differing: list[dict[str, Any]] = []
-    for key, by_digest in groups.items():
-        if sum(len(labels) for labels in by_digest.values()) < 2:
+        if not digest:
             continue
-        compared += 1
-        for labels in by_digest.values():
-            if len(labels) > 1:
-                identical.append({"prompt": key, "runs": labels})
-        if len(by_digest) > 1:
-            runs = sorted(label for labels in by_digest.values() for label in labels)
-            differing.append({"prompt": key, "runs": runs, "distinct_outputs": len(by_digest)})
-    out: dict[str, Any] = {
-        "temperature": temperature,
-        "compared_groups": compared,
-        "identical_groups": [],
-        "detected": False,
-    }
-    if temperature is None:
-        return {**out, "status": "unspecified"}
+        groups.setdefault(key, {}).setdefault(digest, []).append(label)
+        if chars >= SAMPLING_MIN_CHARS:
+            long_groups.setdefault(key, {}).setdefault(digest, []).append(label)
+
+    def paired(source: dict[Any, dict[str, list[str]]]) -> dict[Any, dict[str, list[str]]]:
+        return {k: v for k, v in source.items() if sum(len(x) for x in v.values()) >= 2}
+
+    out: dict[str, Any] = {"temperature": temperature, "identical_groups": [], "detected": False}
     if temperature <= 0:
+        compared = paired(groups)
+        differing = [
+            {
+                "prompt": key,
+                "runs": sorted(label for labels in by_digest.values() for label in labels),
+                "distinct_outputs": len(by_digest),
+            }
+            for key, by_digest in compared.items()
+            if len(by_digest) > 1
+        ]
         return {
             **out,
             "status": "greedy",
+            "compared_groups": len(compared),
             "deterministic": (not differing) if compared else None,
             "differing_groups": differing,
         }
+    compared = paired(long_groups)
+    out["compared_groups"] = len(compared)
     if body.get("seed") is not None:
         return {**out, "status": "seeded"}
+    identical = [
+        {"prompt": key, "runs": labels}
+        for key, by_digest in compared.items()
+        for labels in by_digest.values()
+        if len(labels) > 1
+    ]
     out["identical_groups"] = identical
     out["detected"] = bool(identical)
     status = "not_applied" if identical else ("applied" if compared else "unknown")

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -188,22 +189,23 @@ def _unwrap_to_array(obj: ctypes.c_void_p) -> ctypes.c_void_p:
     return obj
 
 
-# Energy channel names we care about (lowercase for matching).
-# Channel names verified by enumeration on M5 Max (`Energy Model` group):
-# GPU SRAM has no separate rail there (folded into `GPU`), and DCS is the
-# DRAM-controller subsystem (~2 W idle) that GPU-only power badly omits.
-_CHANNEL_MAP = {
-    "cpu energy": "cpu",
-    "gpu": "gpu",
-    "gpu energy": "gpu_nj",  # nJ aggregate, converted separately
-    "ane": "ane",
-    "dram": "dram",
-    "dcs": "dcs",
-    # Memory-cache controller and fabric: read, not yet part of soc_watts
-    # (+29 % at idle on M5 Max, +49 % on M4 Pro). Base decision pending.
-    "amcc": "amcc",
-    "fab": "fab",
-}
+# A rail is spelled bare (`GPU`), per instance (`GPU0`) or per die (`DRAM0_1`,
+# `DIE_1_CPU Energy`); instances and dies are summed. AMCC and FAB are read
+# but not yet part of soc_watts.
+_RAIL_RE = re.compile(r"(gpu|ane|dram|dcs|amcc|fab)(?:\d+(?:_\d+)?)?")
+_CPU_RE = re.compile(r"(?:die_\d+_)?cpu energy")
+
+
+def _rail_of(name: str) -> str | None:
+    """Rail key of an IOReport channel name, or None for a channel we ignore."""
+    low = name.lower()
+    if low == "gpu energy":
+        return "gpu_nj"  # nJ aggregate, converted separately
+    if _CPU_RE.fullmatch(low):
+        return "cpu"
+    m = _RAIL_RE.fullmatch(low)
+    return m.group(1) if m else None
+
 
 # Rails without which a package figure is not a package figure: missing →
 # soc_watts is None, never a smaller number. ANE, AMCC and FAB are optional.
@@ -419,8 +421,9 @@ class IOReportSampler:
         j: dict[str, float] = {}
         present: set[str] = set()
 
+        nj: tuple[float, float] | None = None
         for name, unit, raw in channels:
-            key = _CHANNEL_MAP.get(name.lower())
+            key = _rail_of(name)
             if not key:
                 continue
 
@@ -433,14 +436,23 @@ class IOReportSampler:
             watts = joules / interval
 
             if key == "gpu_nj":
-                # nJ aggregate: used only if the mJ channel is absent, but its
+                # nJ aggregate: used only if no mJ GPU rail is read, but its
                 # presence is recorded so an export can show which one served.
                 present.add("gpu_nj")
-                if "gpu" not in present:
-                    w["gpu"], j["gpu"] = watts, joules
+                nj = (watts, joules)
                 continue
             present.add(key)
-            w[key], j[key] = watts, joules
+            w[key] = w.get(key, 0.0) + watts
+            j[key] = j.get(key, 0.0) + joules
+        # A required rail that counted nothing is not being refreshed (macOS 27
+        # needs a root powermetrics running): absent, never 0 W.
+        for key in _REQUIRED_RAILS:
+            if key in present and j.get(key, 0.0) <= 0.0:
+                present.discard(key)
+                w.pop(key, None)
+                j.pop(key, None)
+        if nj is not None and "gpu" not in present:
+            w["gpu"], j["gpu"] = nj
 
         return IOReportReading(
             gpu_watts=round(w.get("gpu", 0.0), 2),

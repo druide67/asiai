@@ -258,3 +258,55 @@ class TestIOReportHardware:
             time.sleep(1)
             reading = sampler.sample()
             assert reading.interval_s > 0.5
+
+
+# ── rail names: bare, per instance (macOS 27.2), per die (two-die chips) ──
+
+
+class TestRailNames:
+    def test_instance_suffixed_rails_are_read(self):
+        chans = [
+            ("CPU Energy", "mJ", 16000),
+            ("GPU0", "mJ", 4000),
+            ("DRAM0", "mJ", 2000),
+            ("DCS0", "mJ", 2000),
+            ("ANE0", "mJ", 0),
+            ("GPU Energy", "nJ", 4_100_000_000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=4.0)
+        assert {"gpu", "cpu", "dram", "dcs", "gpu_nj"} <= r.rails_present
+        assert r.gpu_watts == 1.0 and r.cpu_watts == 4.0
+        assert r.soc_watts == 6.0
+
+    def test_two_die_chip_sums_each_rail_over_its_dies(self):
+        chans = [
+            ("DIE_0_CPU Energy", "mJ", 3000),
+            ("DIE_1_CPU Energy", "mJ", 1000),
+            ("GPU0_0", "mJ", 2000),
+            ("DRAM0_0", "mJ", 500),
+            ("DRAM0_1", "mJ", 1500),
+            ("DCS0_0", "mJ", 1000),
+            ("DCS0_1", "mJ", 1000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=2.0)
+        assert r.cpu_watts == 2.0 and r.dram_watts == 1.0 and r.dcs_watts == 1.0
+        assert r.soc_watts == 5.0
+
+    def test_unrelated_channels_sharing_a_prefix_are_ignored(self):
+        chans = [("GPU SRAM0", "mJ", 9000), ("DIE_0_MCPM0", "mJ", 9000), ("PCPUDTL57", "mJ", 9000)]
+        r = IOReportSampler._reading_from_channels(chans, interval=1.0)
+        assert r.rails_present == frozenset() and r.gpu_watts == 0.0
+
+    def test_required_rail_that_counted_nothing_is_absent_not_zero_watts(self):
+        """Counters not being refreshed read 0: no package figure, and the GPU
+        falls back to its nJ aggregate."""
+        chans = [
+            ("CPU Energy", "mJ", 0),
+            ("GPU0", "mJ", 0),
+            ("DRAM0", "mJ", 0),
+            ("DCS0", "mJ", 0),
+            ("GPU Energy", "nJ", 2_000_000_000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=2.0)
+        assert r.rails_present == frozenset({"gpu_nj"})
+        assert r.soc_watts is None and r.gpu_watts == 1.0

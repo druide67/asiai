@@ -158,7 +158,7 @@ def test_sampling_gate_passes_when_outputs_differ():
 @pytest.mark.parametrize(
     "extra_body, status",
     [
-        (None, "unspecified"),
+        (None, "greedy"),
         ({"temperature": 0}, "greedy"),
         ({"temperature": 1.0, "seed": 7}, "seeded"),
     ],
@@ -481,11 +481,47 @@ def test_temperature_zero_with_one_output_passes_and_unjudged_emits_no_gate():
     assert alone["deterministic"] is None and "determinism" not in _gate("agentic", alone)
 
 
-def test_no_temperature_sent_judges_neither_way():
+def test_no_temperature_in_extra_body_means_the_zero_the_bench_sends():
     g = ag._summarize_sampling([_run("cold", 0, "aa"), _run("warm", 0, "bb")], None)
-    gates = _gate("agentic", g)
-    assert g["status"] == "unspecified" and "determinism" not in gates
-    assert gates["sampling_not_applied"].passed is True
+    assert g["status"] == "greedy" and _gate("agentic", g)["determinism"].passed is False
+
+
+def test_determinism_judges_short_outputs_too():
+    runs = [_run("cold", 0, "aa", chars=150), _run("warm", 0, "bb", chars=150)]
+    assert ag._summarize_sampling(runs, {"temperature": 0})["deterministic"] is False
+    hot = ag._summarize_sampling(runs, {"temperature": 1.0})
+    assert hot["status"] == "unknown", "short outputs prove nothing about sampling"
+
+
+def test_standard_unknown_sampling_is_red_through_the_export():
+    body = json.dumps({"temperature": 1.0})
+    runs = [_std_run(i, text_sha256_16=f"d{i}", text_chars=90, extra_body=body) for i in range(3)]
+    from asiai.benchmark.reporter import aggregate_results, build_export_payload
+
+    payload = build_export_payload(runs, aggregate_results(runs), errors=[])
+    assert payload["quality_gates"]["sampling"]["status"] == "unknown"
+    gates = {g.name: g for g in build_result("standard", payload).gates}
+    assert gates["sampling_not_applied"].passed is False
+
+
+def test_standard_run_records_digest_and_reasoning_length():
+    """The standard sampling gate exists only if the runner writes the digest."""
+    import hashlib
+    from unittest.mock import MagicMock
+
+    from asiai.benchmark import runner
+    from asiai.benchmark.prompts import get_prompts
+    from asiai.engines.base import GenerateResult
+
+    gen = GenerateResult(text="answer", reasoning_text="think", tokens_generated=5, tok_per_sec=9.0)
+    engine = MagicMock()
+    engine.name = "mtplx"
+    engine.generate.return_value = gen
+    run = runner.BenchmarkRun()
+    runner._run_single(engine, "m", get_prompts(["code"])[0], 1, 0, run)
+    row = run.results[-1]
+    assert row["text_sha256_16"] == hashlib.sha256(b"answer").hexdigest()[:16]
+    assert row["reasoning_chars"] == 5 and row["text_chars"] == 6
 
 
 def _std_gates(runs):

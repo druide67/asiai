@@ -9,16 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and two runs sent the same prompt return identical outputs, and red when no two runs share a prompt, since nothing was judged.
-- **Gate `determinism`** (agentic and standard): red when `temperature` is sent as 0 and runs of one prompt return different outputs. Not emitted when no pair was compared or no temperature was sent.
-- **Standard exports keep cold and warm runs apart**: `cache_split` gives the median decode rate, first-token time and prefill rate of runs with at most 32 cached tokens and of the others; cold prefill counts only the tokens computed. `raw_runs` gain `reasoning_chars` and `text_sha256_16`.
+- **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or when no two runs share a prompt.
+- **Gate `determinism`** (agentic and standard): red when runs of one prompt at temperature 0 return different outputs. Not emitted when no pair was compared.
+- **Standard exports keep cold and warm runs apart**: `cache_split` gives median decode rate, first-token time and prefill rate for runs with at most 32 cached tokens and for the others. `raw_runs` gain `reasoning_chars` and `text_sha256_16`.
 - **Exports carry more per-run evidence**: `text_chars` (content length before truncation) in agentic and standard runs, `prompt_tokens` and `cached_tokens` in standard `raw_runs`, `session_nonce` in agentic exports.
 
 ### Changed
 
 - **Agentic: one session per repetition.** A session line (random token, repetition index) heads every system message, so no cache serves one repetition from another. Prompts within a repetition are unchanged and grow by a few tokens.
-- **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX and Rapid-MLX (Homebrew keg of the running process, or its virtualenv when the package predates the process); the installed version stays the fallback for mlx-lm, mlx-vlm, MTPLX and Rapid-MLX.
-- **llama.cpp and oMLX report the version of the server measured or nothing.** llama.cpp reads `build_info` from `/props` whether it is a string or an object and no longer falls back to the installed formula, which named another build when the server was compiled from source. oMLX falls back to its serving process. A virtualenv is found from the files the process mapped when its command line names the framework Python.
+- **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX, oMLX and Rapid-MLX: its Homebrew keg, or its virtualenv when the package predates the process.
+- **llama.cpp and MTPLX no longer report the installed formula.** llama.cpp now shows the `build_info` of `/props` (`b1-b019be0` where it showed `1.0.0`); both report nothing when the serving process cannot be read.
 
 ### Fixed
 
