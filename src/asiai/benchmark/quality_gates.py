@@ -43,6 +43,68 @@ from asiai.collectors.system import (
 _REPLAY_BY_DESIGN = frozenset({"warm", "prefix-test-2", "long-prefix"})
 
 
+SAMPLING_MIN_CHARS = 200
+
+
+def summarize_sampling(
+    samples: list[tuple[Any, str, int, str]], extra_body: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Did the engine honour the requested temperature?
+
+    ``samples`` are ``(prompt_key, label, text_chars, digest)``; runs sharing a
+    ``prompt_key`` were sent the exact same prompt. status: ``not_applied``
+    (positive temperature, identical long outputs), ``applied``, ``unknown``
+    (positive temperature, no two runs share a prompt: nothing was judged),
+    ``seeded``, ``greedy`` (temperature 0; ``deterministic`` says whether the
+    outputs matched, ``None`` when no pair was compared) and ``unspecified``
+    (no temperature sent: the engine's default applies).
+    """
+    body = extra_body or {}
+    raw = body.get("temperature")
+    try:
+        temperature = None if raw is None else float(raw)
+    except (TypeError, ValueError):
+        temperature = None
+    groups: dict[Any, dict[str, list[str]]] = {}
+    for key, label, chars, digest in samples:
+        if chars >= SAMPLING_MIN_CHARS and digest:
+            groups.setdefault(key, {}).setdefault(digest, []).append(label)
+    compared = 0
+    identical: list[dict[str, Any]] = []
+    differing: list[dict[str, Any]] = []
+    for key, by_digest in groups.items():
+        if sum(len(labels) for labels in by_digest.values()) < 2:
+            continue
+        compared += 1
+        for labels in by_digest.values():
+            if len(labels) > 1:
+                identical.append({"prompt": key, "runs": labels})
+        if len(by_digest) > 1:
+            runs = sorted(label for labels in by_digest.values() for label in labels)
+            differing.append({"prompt": key, "runs": runs, "distinct_outputs": len(by_digest)})
+    out: dict[str, Any] = {
+        "temperature": temperature,
+        "compared_groups": compared,
+        "identical_groups": [],
+        "detected": False,
+    }
+    if temperature is None:
+        return {**out, "status": "unspecified"}
+    if temperature <= 0:
+        return {
+            **out,
+            "status": "greedy",
+            "deterministic": (not differing) if compared else None,
+            "differing_groups": differing,
+        }
+    if body.get("seed") is not None:
+        return {**out, "status": "seeded"}
+    out["identical_groups"] = identical
+    out["detected"] = bool(identical)
+    status = "not_applied" if identical else ("applied" if compared else "unknown")
+    return {**out, "status": status}
+
+
 def detect_session_replay(runs: list, slack_tokens: int = 2) -> dict:
     """Flag runs served as an exact session replay (``cached_tokens >=
     prompt_tokens - slack``): a real turn appends a new user message.

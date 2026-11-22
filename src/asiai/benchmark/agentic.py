@@ -68,6 +68,7 @@ from asiai.benchmark.quality_gates import (
     detect_bank_preload,
     detect_early_stop,
     detect_session_replay,
+    summarize_sampling,
     summarize_thermal,
 )
 from asiai.collectors.system import collect_run_metadata
@@ -673,51 +674,24 @@ def _summarize_thinking(
     }
 
 
-# Runs sent the exact same prompt: within one repetition, phases sharing a
-# (system, user) pair. Identical outputs there at temperature > 0 mean the
-# engine did not sample.
-_SAMPLING_MIN_CHARS = 200
-
-
 def _summarize_sampling(
     runs: list[AgenticRun], extra_body: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """Gate: was a positive temperature actually applied?
-
-    status: ``greedy`` (temperature 0), ``seeded`` (a seed makes identical
-    outputs legitimate), ``not_applied`` (same prompt, identical long outputs),
-    ``applied`` otherwise, ``unknown`` when no pair of runs shares a prompt.
-    """
-    body = extra_body or {}
-    try:
-        temperature = float(body.get("temperature", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        temperature = 0.0
-    out: dict[str, Any] = {"temperature": temperature, "identical_groups": []}
-    if temperature <= 0:
-        return {**out, "status": "greedy", "detected": False}
-    if body.get("seed") is not None:
-        return {**out, "status": "seeded", "detected": False}
-
+    """Sampling gate over runs sent the same prompt: within one repetition,
+    phases sharing a (system, user) pair."""
     prompt_of = {p.name: (p.sys_msg, p.user_msg) for p in PHASES}
-    groups: dict[tuple[Any, ...], list[AgenticRun]] = {}
-    for r in runs:
-        if r.error is None and r.text_chars >= _SAMPLING_MIN_CHARS and r.text_sha256_16:
-            groups.setdefault((r.repeat, prompt_of.get(r.phase, r.phase)), []).append(r)
-    compared = 0
-    for (repeat, _), members in groups.items():
-        if len(members) < 2:
-            continue
-        compared += 1
-        by_digest: dict[str, list[str]] = {}
-        for r in members:
-            by_digest.setdefault(r.text_sha256_16, []).append(r.phase)
-        for phases in by_digest.values():
-            if len(phases) > 1:
-                out["identical_groups"].append({"repeat": repeat, "phases": phases})
-    detected = bool(out["identical_groups"])
-    status = "not_applied" if detected else ("applied" if compared else "unknown")
-    return {**out, "status": status, "detected": detected}
+    samples = [
+        ((r.repeat, prompt_of.get(r.phase, r.phase)), r.phase, r.text_chars, r.text_sha256_16)
+        for r in runs
+        if r.error is None
+    ]
+    out = summarize_sampling(samples, extra_body)
+    out["identical_groups"] = [
+        {"repeat": g["prompt"][0], "phases": g["runs"]} for g in out["identical_groups"]
+    ]
+    for g in out.get("differing_groups", []):
+        g["prompt"] = f"repeat {g['prompt'][0]}"
+    return out
 
 
 def _session_tag(nonce: str, repeat_idx: int) -> str:

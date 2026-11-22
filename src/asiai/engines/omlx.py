@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.detect import http_get_json
 from asiai.engines.openai_compat import OpenAICompatEngine
 
@@ -30,6 +31,6 @@ class OmlxEngine(OpenAICompatEngine):
         """Return oMLX version via /admin/info or fallback."""
         # Try /admin/info (oMLX-specific)
         data, _ = http_get_json(f"{self.base_url}/admin/info", **self._http_kwargs())
-        if data and isinstance(data, dict) and "version" in data:
+        if data and isinstance(data, dict) and data.get("version"):
             return data["version"]
-        return ""
+        return running_engine_version(self.base_url, ("omlx",), ("omlx",))

@@ -8,6 +8,7 @@ import statistics
 from collections import defaultdict
 
 from asiai.benchmark.output_gates import DEFAULT_MIN_VALID_PCT
+from asiai.benchmark.quality_gates import summarize_sampling
 
 # Two-sided 95% Student-t critical values by degrees of freedom (df = n-1).
 # A bench run has very few samples (n=3-5), where the z=2 normal approximation
@@ -368,7 +369,59 @@ def _session_quality_gates(raw_results: list[dict], errors: list[str] | None) ->
             "alerted": bool(alerts),
             "alert_reason": alerts[0] if alerts else "",
         }
+    # Runs of one prompt on one engine and model were sent the same request.
+    digested = [r for r in raw_results if r.get("text_sha256_16") is not None]
+    if digested:
+        try:
+            body = json.loads(digested[0].get("extra_body") or "{}")
+        except (TypeError, ValueError):
+            body = {}
+        samples = [
+            (
+                f"{r.get('engine', '')}/{r.get('model', '')}/{r.get('prompt_type', '')}",
+                f"run {r.get('run_index', 0)}",
+                r.get("text_chars") or 0,
+                r["text_sha256_16"],
+            )
+            for r in digested
+        ]
+        gates["sampling"] = summarize_sampling(samples, body if isinstance(body, dict) else {})
     return gates
+
+
+# A run counts as cold when the engine reported (almost) nothing from cache.
+_COLD_CACHED_TOKENS = 32
+
+
+def _cache_split(runs: list[dict]) -> dict | None:
+    """Medians over cold and warm runs kept apart, or ``None`` when no run
+    reports ``cached_tokens``. Cold prefill counts only the tokens computed."""
+    cold = [r for r in runs if r.get("cached_tokens") is not None]
+    if not cold:
+        return None
+    warm = [r for r in cold if r["cached_tokens"] > _COLD_CACHED_TOKENS]
+    cold = [r for r in cold if r["cached_tokens"] <= _COLD_CACHED_TOKENS]
+
+    def block(group: list[dict]) -> dict:
+        tok = [r["tok_per_sec"] for r in group if r.get("tok_per_sec", 0) > 0]
+        ttft = [r["ttft_ms"] for r in group if r.get("ttft_ms", 0) > 0]
+        prefill = [
+            (r.get("prompt_tokens", 0) - r["cached_tokens"]) / (r["ttft_ms"] / 1000.0)
+            for r in group
+            if r.get("ttft_ms", 0) >= 10 and r.get("prompt_tokens", 0) - r["cached_tokens"] > 0
+        ]
+        return {
+            "n": len(group),
+            "median_tok_s": round(statistics.median(tok), 1) if tok else None,
+            "median_ttft_ms": round(statistics.median(ttft), 1) if ttft else None,
+            "median_prefill_tok_s": round(statistics.median(prefill), 1) if prefill else None,
+        }
+
+    return {
+        "cold": block(cold),
+        "warm": block(warm),
+        "unreported_n": len(runs) - len(cold) - len(warm),
+    }
 
 
 def build_export_payload(
@@ -518,9 +571,14 @@ def build_export_payload(
                 "prompt_tokens": r.get("prompt_tokens", 0),
                 "cached_tokens": r.get("cached_tokens"),
                 "text_chars": r.get("text_chars"),
+                "reasoning_chars": r.get("reasoning_chars"),
+                "text_sha256_16": r.get("text_sha256_16"),
             }
             for r in engine_results
         ]
+        split = _cache_split(engine_results)
+        if split:
+            engine_data["cache_split"] = split
 
         engines_export[engine_name] = engine_data
 

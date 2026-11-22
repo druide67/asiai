@@ -337,6 +337,31 @@ def from_standard(payload: dict) -> BenchResult:
     mp = qg.get("memory_pressure")
     if mp is not None:
         gates.append(Gate("memory_pressure", not mp.get("alerted"), _fmt(mp.get("alert_reason"))))
+    # A positive temperature no pair of runs could judge is red: sampling was
+    # not seen applied. At temperature 0, differing outputs fail determinism.
+    sampling = qg.get("sampling") or {}
+    if sampling:
+        groups = sampling.get("identical_groups") or []
+        if sampling.get("status") == "unknown":
+            detail = "not judged: no two runs share a prompt"
+        else:
+            detail = f"{len(groups)} group(s) of identical outputs" if groups else ""
+        gates.append(
+            Gate(
+                "sampling_not_applied",
+                sampling.get("status") != "unknown" and not sampling.get("detected"),
+                detail,
+            )
+        )
+        if sampling.get("status") == "greedy" and sampling.get("deterministic") is not None:
+            n = len(sampling.get("differing_groups") or [])
+            gates.append(
+                Gate(
+                    "determinism",
+                    bool(sampling["deterministic"]),
+                    f"{n} prompt(s) with differing outputs at temperature 0" if n else "",
+                )
+            )
     # Energy gates exist only when something was measured: "not measured" is
     # not a failure, it is an absence. A refusal splits in two so --fail-on-gate
     # can name the cause: thermal (the machine) vs provenance (the instrument).
@@ -493,16 +518,31 @@ def from_agentic(payload: dict) -> BenchResult:
         if comparable is None:
             comparable = not thinking.get("reasoning_detected")
         gates.append(Gate("thinking", bool(comparable), _fmt(status)))
+    # A positive temperature no pair of runs could judge is red: sampling was
+    # not seen applied. At temperature 0, differing outputs fail determinism.
     sampling = gates_block.get("sampling") or {}
     if sampling:
         groups = sampling.get("identical_groups") or []
+        if sampling.get("status") == "unknown":
+            detail = "not judged: no two runs share a prompt"
+        else:
+            detail = f"{len(groups)} group(s) of identical outputs" if groups else ""
         gates.append(
             Gate(
                 "sampling_not_applied",
-                not sampling.get("detected"),
-                f"{len(groups)} group(s) of identical outputs" if groups else "",
+                sampling.get("status") != "unknown" and not sampling.get("detected"),
+                detail,
             )
         )
+        if sampling.get("status") == "greedy" and sampling.get("deterministic") is not None:
+            n = len(sampling.get("differing_groups") or [])
+            gates.append(
+                Gate(
+                    "determinism",
+                    bool(sampling["deterministic"]),
+                    f"{n} prompt(s) with differing outputs at temperature 0" if n else "",
+                )
+            )
     others = gates_block.get("other_engines_resident")
     if others is not None:
         names = ", ".join(sorted({o.get("engine", "?") for o in others}))
@@ -1126,7 +1166,16 @@ _ADAPTERS = {
 # Gate names build_result() can emit, by bench type; --fail-on-gate refuses a
 # name outside it (a typo enforces nothing). Kept in sync by a structural test.
 DOCUMENTED_GATES: dict[str, frozenset[str]] = {
-    "standard": frozenset({"thermal", "memory_pressure", "energy_provenance", "energy_thermal"}),
+    "standard": frozenset(
+        {
+            "thermal",
+            "memory_pressure",
+            "energy_provenance",
+            "energy_thermal",
+            "sampling_not_applied",
+            "determinism",
+        }
+    ),
     "language": frozenset({"dataset_coverage", "fluency_judge"}),
     "burst": BURST_GATE_NAMES,
     # code names its gates from the data (`{suite}_judge`); instruct and
@@ -1144,6 +1193,7 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
             "thinking",
             "other_engines_resident",
             "sampling_not_applied",
+            "determinism",
         }
     ),
 }

@@ -568,16 +568,19 @@ class TestLlamaCppEngine:
             engine = LlamaCppEngine("http://localhost:8080")
             assert engine.version() == "b4567"
 
-    def test_version_via_brew(self):
+    def test_version_from_props_string_build_info(self):
+        props = ({"build_info": "b1-b019be0"}, {})
+        with patch("asiai.engines.llamacpp.http_get_json", return_value=props):
+            assert LlamaCppEngine("http://localhost:8080").version() == "b1-b019be0"
+
+    def test_version_never_falls_back_to_the_installed_formula(self):
+        """A server built outside Homebrew must not report the formula's version."""
         with (
             patch("asiai.engines.llamacpp.http_get_json", return_value=(None, {})),
-            patch("asiai.engines.llamacpp.subprocess") as mock_sub,
+            patch("asiai.engines.llamacpp.running_engine_version", return_value="") as running,
         ):
-            mock_result = MagicMock()
-            mock_result.stdout = "llama.cpp 0.0.4567\n"
-            mock_sub.run.return_value = mock_result
-            engine = LlamaCppEngine("http://localhost:8080")
-            assert engine.version() == "0.0.4567"
+            assert LlamaCppEngine("http://localhost:8080").version() == ""
+            running.assert_called_once_with("http://localhost:8080", ("llama.cpp",))
 
     def _patch_running(self, models_id, props):
         """Patch /v1/models (parent adapter) + /props (llamacpp) responses."""

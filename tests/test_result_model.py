@@ -725,7 +725,14 @@ _AGENTIC_FULL_GATES = {
     "thermal": {"observed": True, "throttled": True, "min_speed_limit": 50},
     "thinking": {"status": "off_ignored", "comparable": False},
     "other_engines_resident": [{"engine": "ollama"}],
-    "sampling": {"detected": True, "identical_groups": [{"repeat": 0, "phases": ["cold", "warm"]}]},
+    # A block cannot be both sampled and greedy; the status only gates determinism.
+    "sampling": {
+        "status": "greedy",
+        "detected": True,
+        "identical_groups": [{"repeat": 0, "phases": ["cold", "warm"]}],
+        "deterministic": False,
+        "differing_groups": [{"prompt": "repeat 0", "distinct_outputs": 2}],
+    },
 }
 
 
@@ -770,6 +777,7 @@ def test_every_standard_gate_name_is_buildable_and_can_fail(name):
                 "worst_level": "serious",
             },
             "memory_pressure": {"alerted": True, "alert_reason": "swap 14 GB"},
+            "sampling": _AGENTIC_FULL_GATES["sampling"],
         },
     }
     r = build_result("standard", payload)

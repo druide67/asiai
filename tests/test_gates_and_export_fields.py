@@ -157,7 +157,11 @@ def test_sampling_gate_passes_when_outputs_differ():
 
 @pytest.mark.parametrize(
     "extra_body, status",
-    [(None, "greedy"), ({"temperature": 0}, "greedy"), ({"temperature": 1.0, "seed": 7}, "seeded")],
+    [
+        (None, "unspecified"),
+        ({"temperature": 0}, "greedy"),
+        ({"temperature": 1.0, "seed": 7}, "seeded"),
+    ],
 )
 def test_sampling_gate_expects_identical_outputs_when_greedy_or_seeded(extra_body, status):
     runs = [_run("cold", 0, "aa"), _run("warm", 0, "aa")]
@@ -413,3 +417,127 @@ def test_adapter_prefers_the_running_version_over_the_installed_one():
         patch("asiai.engines.mlxlm.subprocess.run", return_value=brew),
     ):
         assert MlxLmEngine("http://localhost:8017").version() == "0.32.2"
+
+
+def test_running_version_from_a_virtualenv_named_only_by_mapped_files(tmp_path):
+    """A virtualenv interpreter re-executes as the framework Python: the command
+    line names the Homebrew Python, the mapped extension modules name the venv."""
+    venv, info = _venv_with(tmp_path, "mlx_vlm-0.9.1.dist-info")
+    old = time.mktime(time.strptime("2026-11-01", "%Y-%m-%d"))
+    os.utime(info, (old, old))
+    cmd = "/opt/homebrew/Cellar/python@3.13/3.13.18/Resources/Python.app/Contents/MacOS/Python -m x"
+    mapped = f"p4242\nn{venv}/lib/python3.12/site-packages/mlx/core.cpython-312-darwin.so\n"
+    assert _version(_fake_process(cmd, mapped), dists=("mlx_vlm",)) == "0.9.1"
+    assert _version(_fake_process(cmd), dists=("mlx_vlm",)) == ""
+
+
+def test_omlx_version_falls_back_to_the_serving_process():
+    from asiai.engines.omlx import OmlxEngine
+
+    with (
+        patch("asiai.engines.omlx.http_get_json", return_value=(None, {})),
+        patch("asiai.engines.omlx.running_engine_version", return_value="0.8.2") as running,
+    ):
+        assert OmlxEngine("http://127.0.0.1:8017").version() == "0.8.2"
+        running.assert_called_once_with("http://127.0.0.1:8017", ("omlx",), ("omlx",))
+
+
+# --- sampling: not judged is red, temperature 0 must repeat -------------------
+
+
+def _gate(bench_type, sampling):
+    payload = {
+        "agentic": {"engine": "e", "model": "m", "runs": [], "phase_stats": {}},
+        "standard": {"benchmark": {"model": "m", "engines": {"e": {"median_tok_s": 1.0}}}},
+    }[bench_type]
+    payload["quality_gates"] = {"sampling": sampling}
+    return {g.name: g for g in build_result(bench_type, payload).gates}
+
+
+def test_positive_temperature_that_no_pair_could_judge_is_red():
+    runs = [_run("cold", 0, "aa"), _run("cold", 1, "bb")]
+    g = ag._summarize_sampling(runs, {"temperature": 1.0})
+    assert g["status"] == "unknown" and g["compared_groups"] == 0
+    for bench_type in ("agentic", "standard"):
+        gate = _gate(bench_type, g)["sampling_not_applied"]
+        assert gate.passed is False and "not judged" in gate.detail
+
+
+def test_temperature_zero_with_differing_outputs_fails_determinism():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "bb")]
+    g = ag._summarize_sampling(runs, {"temperature": 0})
+    assert g["status"] == "greedy" and g["deterministic"] is False
+    assert g["differing_groups"][0]["distinct_outputs"] == 2
+    gates = _gate("agentic", g)
+    assert gates["determinism"].passed is False and gates["sampling_not_applied"].passed
+
+
+def test_temperature_zero_with_one_output_passes_and_unjudged_emits_no_gate():
+    same = ag._summarize_sampling(
+        [_run("cold", 0, "aa"), _run("warm", 0, "aa")], {"temperature": 0}
+    )
+    assert _gate("agentic", same)["determinism"].passed is True
+    alone = ag._summarize_sampling([_run("cold", 0, "aa")], {"temperature": 0})
+    assert alone["deterministic"] is None and "determinism" not in _gate("agentic", alone)
+
+
+def test_no_temperature_sent_judges_neither_way():
+    g = ag._summarize_sampling([_run("cold", 0, "aa"), _run("warm", 0, "bb")], None)
+    gates = _gate("agentic", g)
+    assert g["status"] == "unspecified" and "determinism" not in gates
+    assert gates["sampling_not_applied"].passed is True
+
+
+def _std_gates(runs):
+    from asiai.benchmark.reporter import aggregate_results, build_export_payload
+
+    return build_export_payload(runs, aggregate_results(runs), errors=[])["quality_gates"]
+
+
+def test_standard_runs_of_one_prompt_feed_the_sampling_gate():
+    body = json.dumps({"temperature": 0})
+    runs = [
+        _std_run(0, text_sha256_16="aa", extra_body=body),
+        _std_run(1, text_sha256_16="bb", extra_body=body),
+        _std_run(0, prompt_type="reasoning", text_sha256_16="cc", extra_body=body),
+    ]
+    g = _std_gates(runs)["sampling"]
+    assert g["status"] == "greedy" and g["deterministic"] is False
+    assert g["differing_groups"] == [
+        {"prompt": "mtplx/m/code", "runs": ["run 0", "run 1"], "distinct_outputs": 2}
+    ]
+    hot = json.dumps({"temperature": 1.0})
+    same = [_std_run(i, text_sha256_16="aa", extra_body=hot) for i in range(2)]
+    assert _std_gates(same)["sampling"]["status"] == "not_applied"
+
+
+def test_standard_export_without_digests_has_no_sampling_block():
+    assert "sampling" not in _std_gates([_std_run(0), _std_run(1)])
+
+
+# --- standard export: cold and warm runs kept apart ---------------------------
+
+
+def test_cold_and_warm_medians_are_separate_and_cold_prefill_counts_computed_tokens():
+    runs = [
+        _std_run(0, cached_tokens=0, ttft_ms=10000.0, tok_per_sec=60.0, reasoning_chars=700),
+        _std_run(1, cached_tokens=31990, ttft_ms=200.0, tok_per_sec=64.0),
+        _std_run(2, cached_tokens=31990, ttft_ms=220.0, tok_per_sec=66.0),
+        _std_run(3, cached_tokens=None),
+    ]
+    data = _export(runs)
+    split = data["cache_split"]
+    assert split["cold"] == {
+        "n": 1,
+        "median_tok_s": 60.0,
+        "median_ttft_ms": 10000.0,
+        "median_prefill_tok_s": 3200.0,
+    }
+    assert split["warm"]["n"] == 2 and split["warm"]["median_tok_s"] == 65.0
+    assert split["warm"]["median_ttft_ms"] == 210.0
+    assert split["unreported_n"] == 1
+    assert data["raw_runs"][0]["reasoning_chars"] == 700
+
+
+def test_no_cache_split_when_the_engine_reports_no_cached_tokens():
+    assert "cache_split" not in _export([_std_run(0, cached_tokens=None)])

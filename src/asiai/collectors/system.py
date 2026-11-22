@@ -717,16 +717,18 @@ def running_engine_version(
     command = _ps_field(pid, "command")
     if not isinstance(command, str) or not command:
         return ""
+    # A virtualenv's interpreter re-executes as the framework Python, so the
+    # command line may not name the virtualenv: the files it mapped do.
+    try:
+        mapped = subprocess.run(
+            ["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+    except Exception:
+        mapped = ""
     if formulas:
-        try:
-            mapped = subprocess.run(
-                ["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            ).stdout
-        except Exception:
-            mapped = ""
         names = "|".join(re.escape(f) for f in formulas)
         m = re.search(rf"/Cellar/(?:{names})/([^/\s]+)/", f"{command}\n{mapped}")
         if m:
@@ -736,10 +738,15 @@ def running_engine_version(
             started = time.mktime(time.strptime(_ps_field(pid, "lstart"), "%a %b %d %H:%M:%S %Y"))
         except (ValueError, OverflowError):
             return ""
+        prefixes: list[Path] = []
         for token in command.split():
-            if not token.startswith("/") or "/bin/" not in token:
-                continue
-            prefix = Path(token.split("/bin/", 1)[0])
+            if token.startswith("/") and "/bin/" in token:
+                prefixes.append(Path(token.split("/bin/", 1)[0]))
+        for line in mapped.splitlines():
+            m = re.match(r"n(/.+?)/lib/python[\d.]+/site-packages/", line)
+            if m:
+                prefixes.append(Path(m.group(1)))
+        for prefix in dict.fromkeys(prefixes):
             for dist in dists:
                 found = sorted(prefix.glob(f"lib/python*/site-packages/{dist}-*.dist-info"))
                 if len(found) != 1:
