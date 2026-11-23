@@ -973,6 +973,40 @@ class TestDetectCascade:
         assert engine == "llamacpp"
         assert version == "8180"
 
+    def test_detect_mlx_serve_despite_llamacpp_and_ollama_routes(self):
+        """mlx-serve answers /api/version, /health and /props; owned_by decides."""
+
+        def mock_get(url, timeout=5):
+            if "/api/version" in url:
+                return {"version": "26.11.4"}, {}
+            if "/v1/models" in url:
+                return {"data": [{"id": "Inkling-2-Mini", "owned_by": "mlx-serve"}]}, {}
+            if "/health" in url:
+                return {"status": "ok"}, {}
+            if "/props" in url:
+                return {"total_slots": 1}, {}
+            return None, {}
+
+        with patch("asiai.engines.detect.http_get_json", side_effect=mock_get):
+            engine, version = detect_engine_type("http://localhost:11234")
+
+        assert (engine, version) == ("mlxserve", "26.11.4")
+
+    def test_detect_mlx_serve_without_ollama_route(self):
+        def mock_get(url, timeout=5):
+            if "/v1/models" in url:
+                return {"data": [{"id": "m", "owned_by": "mlx-serve"}]}, {}
+            if "/health" in url:
+                return {"status": "ok"}, {}
+            if "/props" in url:
+                return {"total_slots": 1}, {}
+            return None, {}
+
+        with patch("asiai.engines.detect.http_get_json", side_effect=mock_get):
+            engine, version = detect_engine_type("http://localhost:11234")
+
+        assert (engine, version) == ("mlxserve", "")
+
     def test_detect_omlx_via_owned_by(self):
         """oMLX: /v1/models with owned_by:'omlx' -> detected as omlx."""
 

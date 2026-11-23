@@ -38,6 +38,7 @@ _PORT_PROCESS_MAP: dict[str, str] = {
     "ollama": "ollama",
     "rapid-mlx": "rapidmlx",
     "mtplx": "mtplx",
+    "mlx-serve": "mlxserve",
 }
 
 _TURBO_CACHE_PATTERNS = ["turbo2", "turbo3", "turbo4"]
@@ -214,6 +215,26 @@ def extract_port(base_url: str) -> int:
     return 0
 
 
+def _owned_by_mlx_serve(models: dict | None) -> bool:
+    """True when a /v1/models payload carries an ``owned_by: "mlx-serve"`` entry."""
+    if not isinstance(models, dict):
+        return False
+    entries = models.get("data") or []
+    return any(isinstance(e, dict) and e.get("owned_by") == "mlx-serve" for e in entries)
+
+
+def _mlx_serve_version(base_url: str, kw: dict) -> str:
+    """mlx-serve reports its version in /props once a model is loaded, and
+    under the Ollama-style /api/version at any time."""
+    props, _ = http_get_json(f"{base_url}/props", **kw)
+    settings = props.get("settings") if isinstance(props, dict) else None
+    version = settings.get("version") if isinstance(settings, dict) else None
+    if not isinstance(version, str) or not version:
+        data, _ = http_get_json(f"{base_url}/api/version", **kw)
+        version = data.get("version") if isinstance(data, dict) else None
+    return version if isinstance(version, str) else ""
+
+
 def detect_engine_type(
     base_url: str,
     headers: dict[str, str] | None = None,
@@ -226,7 +247,8 @@ def detect_engine_type(
     undetected.
 
     Detection cascade:
-      1. GET /api/version          -> Ollama (unique endpoint)
+      1. GET /api/version          -> Ollama, unless /v1/models says
+                                      owned_by:"mlx-serve" -> mlx-serve
       2. GET /v1/models responds?
          2a. x-lm-studio-version header or /lms/version -> LM Studio
          2b. GET /health {"status":"ok"} + /props       -> llama.cpp
@@ -246,6 +268,10 @@ def detect_engine_type(
     # 1. Ollama: unique /api/version endpoint
     data, _ = http_get_json(f"{base_url}/api/version", **_kw)
     if data and "version" in data:
+        # mlx-serve speaks the Ollama wire too; its model list says who it is.
+        models, _ = http_get_json(f"{base_url}/v1/models", **_kw)
+        if _owned_by_mlx_serve(models):
+            return "mlxserve", _mlx_serve_version(base_url, _kw)
         return "ollama", data["version"]
 
     # 2. OpenAI-compatible: /v1/models
@@ -261,6 +287,11 @@ def detect_engine_type(
                 return "lmstudio", ver_data["version"]
             if "error" in ver_data:
                 return "lmstudio", _lmstudio_version_from_app()
+
+        # mlx-serve answers /health and /props the way llama.cpp does, so it
+        # has to be recognised before 2b.
+        if _owned_by_mlx_serve(data):
+            return "mlxserve", _mlx_serve_version(base_url, _kw)
 
         # 2b. llama.cpp: /health {"status":"ok"} AND /props must respond
         health_data, _ = http_get_json(f"{base_url}/health", **_kw)

@@ -266,6 +266,8 @@ _ENGINE_PROCESS_PATTERNS: dict[str, str | tuple[str, ...]] = {
     "rapidmlx": "rapid-mlx",
     # MTPLX runs as "python -m mtplx.server.openai …" — match the module path.
     "mtplx": "mtplx.server",
+    # Trailing space: the binary name, never a directory that merely contains it.
+    "mlxserve": "mlx-serve ",
 }
 
 

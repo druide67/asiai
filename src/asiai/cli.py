@@ -44,6 +44,7 @@ def _engine_classes() -> dict[str, type]:
     from asiai.engines.llamacpp import LlamaCppEngine
     from asiai.engines.lmstudio import LMStudioEngine
     from asiai.engines.mlxlm import MlxLmEngine
+    from asiai.engines.mlxserve import MlxServeEngine
     from asiai.engines.mlxvlm import MlxVlmEngine
     from asiai.engines.mtplx import MtplxEngine
     from asiai.engines.ollama import OllamaEngine
@@ -57,6 +58,7 @@ def _engine_classes() -> dict[str, type]:
         "lmstudio": LMStudioEngine,
         "mlxlm": MlxLmEngine,
         "mlxvlm": MlxVlmEngine,
+        "mlxserve": MlxServeEngine,
         "llamacpp": LlamaCppEngine,
         "omlx": OmlxEngine,
         "rapidmlx": RapidMlxEngine,
