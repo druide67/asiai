@@ -116,6 +116,26 @@ The standard runner now also wraps the continuous `MemoryWatcher` around its
 loop (parity with agentic/burst), so swap/swapout growth mid-run is caught, not
 just a one-shot pre-check.
 
+## Thinking gate on engines that do not separate reasoning
+
+The agentic `thinking` gate passes when no reasoning was streamed, because
+reasoning tokens make tok/s and first-token time incomparable. That test needs
+an engine that returns reasoning apart from the answer. mlx-serve streams
+reasoning inside the answer text when the request carries no tool, and the
+agentic protocol sends none: an empty reasoning channel proves nothing there.
+
+For such an engine the gate reports the status `unseparated` and fails on every
+agentic run that sends no tool, whatever thinking setting was requested.
+Consequences:
+
+- `--fail-on-gate thinking`, and a bare `--fail-on-gate`, cannot pass on this
+  engine as long as it does not separate reasoning. Enforce a list that leaves
+  `thinking` out, for example `--fail-on-gate output_validity,early_stop`.
+- Its throughput figures may include reasoning tokens. Do not rank them against
+  an engine whose `thinking` gate passed.
+
+The engines concerned are a fixed list in the bench, by engine name.
+
 ## Cross-family campaign protocol
 
 When comparing engines from different families on the *same* model, the engine

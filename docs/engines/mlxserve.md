@@ -29,7 +29,7 @@ mlx-serve serve
 
 - mlx-serve also answers `/api/version`, `/health` and `/props`, the routes asiai uses to recognise Ollama and llama.cpp. asiai reads the `owned_by` field of `/v1/models` first, so the three are not confused.
 - The version comes from the running server, never from the installed formula. Before a model is loaded `/props` carries none and asiai falls back to `/api/version`.
-- **Agentic benchmark:** on a request without tools, mlx-serve streams reasoning inside the answer text. asiai cannot tell the two apart, so the `thinking` gate reports the status `unseparated` and fails on every agentic run. `--fail-on-gate thinking` cannot pass on this engine; name the gates you enforce instead (see [Benchmark modes](../bench-modes.md)).
+- **Agentic benchmark:** on a request without tools, mlx-serve streams reasoning inside the answer text. asiai cannot tell the two apart, so the `thinking` gate reports the status `unseparated` and fails on every agentic run that sends no tool. `--fail-on-gate thinking` cannot pass on this engine; name the gates you enforce instead (see [Benchmark modes](../bench-modes.md#thinking-gate-on-engines-that-do-not-separate-reasoning)).
 
 ## See also
 
