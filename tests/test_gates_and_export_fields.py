@@ -486,6 +486,28 @@ def test_no_temperature_in_extra_body_means_the_zero_the_bench_sends():
     assert g["status"] == "greedy" and _gate("agentic", g)["determinism"].passed is False
 
 
+def test_temperature_under_ollama_options_is_not_judged_as_greedy():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "bb")]
+    g = ag._summarize_sampling(runs, {"options": {"temperature": 0.8}})
+    assert g["temperature"] == 0.8 and g["status"] == "applied"
+    assert "determinism" not in _gate("agentic", g)
+
+
+def test_ollama_options_without_temperature_are_still_greedy():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "bb")]
+    for body in ({"options": {"num_ctx": 4096}}, {"options": "bad"}, {"options": None}):
+        g = ag._summarize_sampling(runs, body)
+        assert g["status"] == "greedy" and _gate("agentic", g)["determinism"].passed is False
+
+
+def test_top_level_temperature_wins_over_options_and_seed_is_read_from_options():
+    runs = [_run("cold", 0, "aa"), _run("warm", 0, "aa")]
+    top = ag._summarize_sampling(runs, {"temperature": 0, "options": {"temperature": 0.8}})
+    assert top["status"] == "greedy"
+    seeded = ag._summarize_sampling(runs, {"options": {"temperature": 0.8, "seed": 3}})
+    assert seeded["status"] == "seeded" and not seeded["detected"]
+
+
 def test_determinism_judges_short_outputs_too():
     runs = [_run("cold", 0, "aa", chars=150), _run("warm", 0, "bb", chars=150)]
     assert ag._summarize_sampling(runs, {"temperature": 0})["deterministic"] is False

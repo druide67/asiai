@@ -46,6 +46,15 @@ _REPLAY_BY_DESIGN = frozenset({"warm", "prefix-test-2", "long-prefix"})
 SAMPLING_MIN_CHARS = 200
 
 
+def _sampling_param(body: dict[str, Any], name: str) -> Any:
+    """A sampling parameter from the request body: top level, else Ollama's
+    ``options`` object."""
+    if body.get(name) is not None:
+        return body[name]
+    options = body.get("options")
+    return options.get(name) if isinstance(options, dict) else None
+
+
 def summarize_sampling(
     samples: list[tuple[Any, str, int, str]], extra_body: dict[str, Any] | None
 ) -> dict[str, Any]:
@@ -53,7 +62,8 @@ def summarize_sampling(
 
     ``samples`` are ``(prompt_key, label, text_chars, digest)``; runs sharing a
     ``prompt_key`` were sent the exact same prompt. The bench sends temperature
-    0 unless ``extra_body`` overrides it. status: ``not_applied`` (positive
+    0 unless ``extra_body`` overrides it, at top level or under ``options``
+    (Ollama). status: ``not_applied`` (positive
     temperature, identical long outputs), ``applied``, ``unknown`` (positive
     temperature, no two long outputs share a prompt: nothing was judged),
     ``seeded``, and ``greedy`` (temperature 0; ``deterministic`` says whether
@@ -61,7 +71,7 @@ def summarize_sampling(
     """
     body = extra_body or {}
     try:
-        temperature = float(body.get("temperature", 0.0) or 0.0)
+        temperature = float(_sampling_param(body, "temperature") or 0.0)
     except (TypeError, ValueError):
         temperature = 0.0
     groups: dict[Any, dict[str, list[str]]] = {}
@@ -97,7 +107,7 @@ def summarize_sampling(
         }
     compared = paired(long_groups)
     out["compared_groups"] = len(compared)
-    if body.get("seed") is not None:
+    if _sampling_param(body, "seed") is not None:
         return {**out, "status": "seeded"}
     identical = [
         {"prompt": key, "runs": labels}
