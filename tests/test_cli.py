@@ -970,9 +970,9 @@ def test_every_documented_gate_passes_the_early_check():
     import argparse
 
     from asiai.benchmark.result_model import DOCUMENTED_GATES
-    from asiai.cli import _preflight_bench_args
+    from asiai.cli import _MAX_TOKENS_MODES, _preflight_bench_args
 
-    assert set(_MODE_FLAGS) >= set(DOCUMENTED_GATES)
+    assert set(_MODE_FLAGS) >= set(DOCUMENTED_GATES) | set(_MAX_TOKENS_MODES)
     attrs = {
         "agentic": "agentic_mode",
         "burst": "burst_mode",
@@ -992,6 +992,57 @@ def test_history_does_not_validate_gate_names(tmp_path):
         ["bench", "--db", str(tmp_path / "m.db"), "--history", "24h", "--fail-on-gate", "nope"]
     )
     assert rc == 0
+
+
+# --- --max-tokens -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("flag", "runner", "eval_fn"),
+    [
+        ("--code", "_run_code_bench", "asiai.benchmark.code_eval.run_code_eval"),
+        ("--instruct", "_run_instruct_bench", "asiai.benchmark.instruct_eval.run_instruct_eval"),
+        (
+            "--thinking-ablation",
+            "_run_thinking_ablation_bench",
+            "asiai.benchmark.thinking_ablation.run_thinking_ablation",
+        ),
+    ],
+)
+@pytest.mark.parametrize(("argv", "expected"), [([], None), (["--max-tokens", "8192"], 8192)])
+def test_max_tokens_reaches_the_eval(flag, runner, eval_fn, argv, expected):
+    """The option is forwarded as given; absent, the eval keeps its defaults."""
+
+    class _StopError(Exception):
+        pass
+
+    engine = _make_mock_engine("llamacpp")
+    engine.api_key = None
+    with (
+        patch("asiai.cli._discover_engines", return_value=[engine]),
+        patch(eval_fn, side_effect=_StopError) as eval_mock,
+    ):
+        with pytest.raises(_StopError):
+            main(["bench", flag, "--model", "m", *argv])
+    assert eval_mock.call_args.kwargs["max_tokens"] == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "1.5"])
+def test_max_tokens_must_be_a_positive_integer(value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["bench", "--code", f"--max-tokens={value}"])
+    assert exc.value.code == 2
+    assert "expected an integer >= 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bench_type", ["standard", "agentic", "burst", "language"])
+def test_max_tokens_is_refused_where_it_would_be_ignored(bench_type, capsys):
+    rc, mocks = _main_with_runners_patched(
+        ["bench", *_MODE_FLAGS[bench_type], "--max-tokens", "4096"]
+    )
+    assert rc == 1
+    assert "--max-tokens applies to" in capsys.readouterr().err
+    assert not any(mock.called for mock in mocks.values())
 
 
 def test_truncation_gate_decides_the_exit_code(capsys):

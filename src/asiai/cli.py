@@ -936,6 +936,20 @@ def _export_mode_result(args: argparse.Namespace, bench_type: str, payload: dict
     return 0
 
 
+def _positive_int(arg: str) -> int:
+    """argparse type: an integer >= 1."""
+    try:
+        value = int(arg)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer >= 1, got {arg!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"expected an integer >= 1, got {arg!r}")
+    return value
+
+
+_MAX_TOKENS_MODES = ("code", "instruct", "thinking-ablation")
+
+
 def _bench_type(args: argparse.Namespace) -> str | None:
     """The bench type cmd_bench will run, in its dispatch order; None when the
     invocation measures nothing (history, backfill)."""
@@ -958,9 +972,15 @@ def _bench_type(args: argparse.Namespace) -> str | None:
 
 def _preflight_bench_args(args: argparse.Namespace) -> int:
     """Refuse, before anything is measured, what the run could not honour."""
+    from asiai.display.formatters import red
+
     bench_type = _bench_type(args)
     if bench_type is None:
         return 0
+    if getattr(args, "max_tokens", None) is not None and bench_type not in _MAX_TOKENS_MODES:
+        modes = ", ".join(f"--{m}" for m in _MAX_TOKENS_MODES)
+        print(red(f"✗ --max-tokens applies to {modes} only."), file=sys.stderr)
+        return 1
     enforce, only = _gate_selection(args)
     if enforce and only and _refuse_unknown_gates(only, bench_type):
         return 2
@@ -1225,6 +1245,7 @@ def _run_code_bench(args: argparse.Namespace) -> int:
         out_path=args.code_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
     )
 
     cr = result.get("code_results", {})
@@ -1494,6 +1515,7 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
         out_path=args.instruct_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
     )
 
     ir = result.get("instruct_results", {})
@@ -1601,6 +1623,7 @@ def _run_thinking_ablation_bench(args: argparse.Namespace) -> int:
         out_path=args.thinking_ablation_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
     )
 
     print(f"\n{bold('Thinking ablation')} — {result['model']} (load={result['load']})")
@@ -2753,6 +2776,21 @@ def main(argv: list[str] | None = None) -> int:
             '\'{"chat_template_kwargs":{"enable_thinking":false}}\' to disable '
             "Qwen3 thinking mode (recommended for tool-call workloads). "
             "Applies to standard, --agentic-mode, --burst-mode and --code runs."
+        ),
+    )
+    bench_parser.add_argument(
+        "--max-tokens",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help=(
+            "Per-turn output budget for --code, --instruct and "
+            "--thinking-ablation, replacing the built-in default. The supported "
+            "way to raise the budget for a reasoning model, whose reasoning "
+            "otherwise consumes it before the answer or tool call is emitted. "
+            "Budgets a scenario sets on purpose are kept (the thinking-suite "
+            "probes, turns declaring their own budget, the coding suites). A "
+            "max_tokens key in --extra-body still wins, and overrides those too."
         ),
     )
     # --- code mode (dev-quality eval) ---

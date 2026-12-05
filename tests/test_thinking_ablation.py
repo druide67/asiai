@@ -128,3 +128,23 @@ class TestAblationWorkloadIsolation:
         budgeted = [t for t in STRESS_TOOLCALL_TURNS if "max_tokens" in t]
         assert len(budgeted) >= 2
         assert all(t["max_tokens"] > 1024 for t in budgeted)
+
+
+class TestOutputBudget:
+    def _run(self, **kw):
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=_responder) as chat_mock,
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            out = run_thinking_ablation("u", "e", "m", **kw)
+        return out, {c.kwargs["max_tokens"] for c in chat_mock.call_args_list}
+
+    def test_default_budget_is_unchanged_and_recorded(self):
+        out, budgets = self._run()
+        assert budgets == {1024}
+        assert out["max_tokens_default"] == 1024
+
+    def test_max_tokens_replaces_the_budget(self):
+        out, budgets = self._run(max_tokens=4096)
+        assert budgets == {4096}
+        assert out["max_tokens_default"] == 4096

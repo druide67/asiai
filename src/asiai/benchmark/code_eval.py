@@ -192,6 +192,20 @@ def _parse_nonstream_choice(choice: dict[str, Any]) -> tuple[str, str, list[dict
     return text, reasoning, _finalize_tool_calls(acc)
 
 
+# Generic per-turn output budget; ``--max-tokens`` replaces it. Budgets a
+# scenario declares on purpose (per-turn overrides, thinking probes) are kept.
+DEFAULT_MAX_TOKENS = 1024
+
+
+def resolve_max_tokens(max_tokens: int | None) -> int:
+    """The effective generic per-turn budget: the caller's, else the default."""
+    if max_tokens is None:
+        return DEFAULT_MAX_TOKENS
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+        raise ValueError(f"max_tokens must be an integer >= 1, got {max_tokens!r}")
+    return max_tokens
+
+
 def chat(
     base_url: str,
     model: str,
@@ -199,7 +213,7 @@ def chat(
     *,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
-    max_tokens: int = 1024,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     temperature: float = 0.0,
     extra_body: dict[str, Any] | None = None,
     api_key: str | None = None,
@@ -456,6 +470,7 @@ def _run_toolcall_suite(
     edit_indices: list[int] = TOOLCALL_EDIT_TURNS,
     system: str = TOOLCALL_SYSTEM,
     label: str = "tool-call",
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     per_turn: list[dict[str, Any]] = []
     for rep in range(repeats):
@@ -467,10 +482,10 @@ def _run_toolcall_suite(
                 model,
                 messages,
                 tools=TOOLS,
-                # A turn that demands a large file needs a budget to match: with
-                # the flat 1024 the model runs out mid-argument and the turn
+                # A turn that demands a large file declares its own budget: with
+                # the generic one the model runs out mid-argument and the turn
                 # scores as truncation, hiding whatever the real defect was.
-                max_tokens=turn.get("max_tokens", 1024),
+                max_tokens=turn.get("max_tokens", max_tokens),
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -557,6 +572,7 @@ def _run_recovery_suite(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     for rep in range(repeats):
@@ -568,7 +584,7 @@ def _run_recovery_suite(
                 model,
                 messages,
                 tools=TOOLS,
-                max_tokens=1024,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -581,7 +597,7 @@ def _run_recovery_suite(
             model,
             messages,
             tools=TOOLS,
-            max_tokens=1024,
+            max_tokens=max_tokens,
             extra_body=extra_body,
             api_key=api_key,
             timeout=timeout,
@@ -595,7 +611,7 @@ def _run_recovery_suite(
                 model,
                 messages,
                 tools=TOOLS,
-                max_tokens=1024,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -874,6 +890,7 @@ def run_code_eval(
     include_host: bool = False,
     engine_version: str = "",
     on_progress: Any = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run the requested dev-quality suites against ``base_url`` → ``code-v1`` dict.
 
@@ -887,7 +904,12 @@ def run_code_eval(
     judging). ``repeats`` repeats the deterministic suites for variance.
     ``api_key`` (from the engine config's ``api_key_file``) authenticates every
     request to the target; it is never persisted in the result dict.
+    ``max_tokens`` replaces the generic per-turn output budget of the tool-call
+    and recovery suites; a turn that declares its own budget, the thinking
+    probes and the coding suites keep theirs. The effective value is recorded
+    as ``max_tokens_default``.
     """
+    budget = resolve_max_tokens(max_tokens)
     started = int(time.time())
     code_results: dict[str, Any] = {}
     requested = [s for s in suites if s in ALL_SUITES]
@@ -901,6 +923,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
     if "tool-call-stress" in requested:
         code_results["tool_call_stress"] = _run_toolcall_suite(
@@ -911,6 +934,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
             turns=STRESS_TOOLCALL_TURNS,
             edit_indices=STRESS_EDIT_TURNS,
             system=STRESS_TOOLCALL_SYSTEM,
@@ -925,6 +949,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
     if "thinking" in requested:
         code_results["thinking"] = _run_thinking_suite(
@@ -974,6 +999,7 @@ def run_code_eval(
         "suites": requested,
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
+        "max_tokens_default": budget,
         "code_results": code_results,
     }
     out.update(
@@ -989,6 +1015,7 @@ def run_code_eval(
 
 __all__ = [
     "ALL_SUITES",
+    "DEFAULT_MAX_TOKENS",
     "DEFAULT_SUITES",
     "SCHEMA_VERSION",
     "ChatResult",

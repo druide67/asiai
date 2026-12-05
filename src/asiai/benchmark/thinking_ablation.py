@@ -25,7 +25,7 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import chat
+from asiai.benchmark.code_eval import DEFAULT_MAX_TOKENS, chat, resolve_max_tokens
 from asiai.benchmark.code_eval_scenarios import (
     ABLATION_TOOLCALL_TURNS,
     STRESS_TOOLCALL_SYSTEM,
@@ -118,6 +118,7 @@ def _run_one_config(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     eb = _ablation_extra(extra_body, cfg["enable_thinking"], cfg["preserve_thinking"])
     messages: list[dict[str, Any]] = [{"role": "system", "content": STRESS_TOOLCALL_SYSTEM}]
@@ -129,7 +130,7 @@ def _run_one_config(
             model,
             messages,
             tools=TOOLS,
-            max_tokens=1024,
+            max_tokens=max_tokens,
             extra_body=eb,
             api_key=api_key,
             timeout=timeout,
@@ -188,8 +189,14 @@ def run_thinking_ablation(
     include_host: bool = False,
     engine_version: str = "",
     on_progress: Any = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
-    """Run the tool-call-stress load under each thinking config → ablation dict."""
+    """Run the tool-call-stress load under each thinking config → ablation dict.
+
+    ``max_tokens`` replaces the generic per-turn output budget, recorded as
+    ``max_tokens_default``; runs with different budgets are not comparable.
+    """
+    budget = resolve_max_tokens(max_tokens)
     started = int(time.time())
     cfgs = configs or ABLATION_CONFIGS
     cells = [
@@ -201,6 +208,7 @@ def run_thinking_ablation(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
         for c in cfgs
     ]
@@ -212,6 +220,7 @@ def run_thinking_ablation(
         "started_at": started,
         "finished_at": int(time.time()),
         "load": "tool-call-stress",
+        "max_tokens_default": budget,
         "cells": cells,
     }
     out.update(

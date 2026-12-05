@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import pytest
+
 from asiai.benchmark import code_eval
 from asiai.benchmark.code_eval import (
     ChatResult,
@@ -513,3 +515,88 @@ def test_run_code_eval_writes_output(tmp_path):
     saved_clean = saved["code_results"]["tool_call"]["pct_clean"]
     out_clean = out["code_results"]["tool_call"]["pct_clean"]
     assert saved_clean == out_clean
+
+
+# --- per-turn output budget ---------------------------------------------------
+
+
+def _run_all_deterministic(**kw) -> tuple[dict, dict[str, set[int]]]:
+    """Run every deterministic suite → (result, budgets sent per user turn)."""
+    seen: dict[str, set[int]] = {}
+
+    # The history list is mutated after each call: read the turn at call time.
+    def recording_chat(base_url, model, messages, **kwargs):
+        seen.setdefault(messages[-1]["content"], set()).add(kwargs["max_tokens"])
+        return _clean_chat(base_url, model, messages, **kwargs)
+
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=recording_chat),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_code_eval(
+            "u", "e", "m", suites=["tool-call", "tool-call-stress", "recovery", "thinking"], **kw
+        )
+    return out, seen
+
+
+def _declared_budgets() -> dict[str, int]:
+    from asiai.benchmark.code_eval_scenarios import STRESS_TOOLCALL_TURNS, THINKING_PROBES
+
+    declared = {t["user"]: t["max_tokens"] for t in STRESS_TOOLCALL_TURNS if "max_tokens" in t}
+    declared.update({p["user"]: p["max_tokens"] for p in THINKING_PROBES})
+    return declared
+
+
+def test_default_budget_is_unchanged_and_recorded():
+    out, seen = _run_all_deterministic()
+    assert out["max_tokens_default"] == code_eval.DEFAULT_MAX_TOKENS == 1024
+    declared = _declared_budgets()
+    for user, budgets in seen.items():
+        assert budgets == {declared.get(user, 1024)}, user
+
+
+def test_max_tokens_replaces_the_generic_budget_only():
+    out, seen = _run_all_deterministic(max_tokens=8192)
+    assert out["max_tokens_default"] == 8192
+    declared = _declared_budgets()
+    assert len(declared) >= 5  # the scenario-declared budgets this test protects
+    for user, budget in declared.items():
+        assert seen[user] == {budget}, user
+    generic = {u: b for u, b in seen.items() if u not in declared}
+    assert generic and all(b == {8192} for b in generic.values())
+
+
+def test_max_tokens_leaves_the_coding_suite_and_judge_alone():
+    def coding_chat(base_url, model, messages, **kw):
+        return ChatResult(text="{}", finish_reason="stop")
+
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=coding_chat) as chat_mock,
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        run_code_eval(
+            "u", "e", "m", suites=["coding"], judge_url="j", judge_model="jm", max_tokens=8192
+        )
+    assert {c.kwargs["max_tokens"] for c in chat_mock.call_args_list} == {4096, 1024}
+
+
+def test_extra_body_max_tokens_still_wins_over_the_budget():
+    import io
+
+    sent = {}
+
+    def fake_urlopen(req, timeout=None):
+        sent.update(json.loads(req.data))
+        return io.BytesIO(b"data: [DONE]\n")
+
+    with patch("asiai.benchmark.code_eval.urllib.request.urlopen", side_effect=fake_urlopen):
+        code_eval.chat("http://u", "m", [], max_tokens=8192, extra_body={"max_tokens": 32})
+    assert sent["max_tokens"] == 32
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, "8"])
+def test_invalid_max_tokens_is_refused_before_any_request(bad):
+    with patch("asiai.benchmark.code_eval.chat") as chat_mock:
+        with pytest.raises(ValueError, match="max_tokens"):
+            run_code_eval("u", "e", "m", suites=["tool-call"], max_tokens=bad)
+    chat_mock.assert_not_called()

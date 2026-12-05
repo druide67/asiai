@@ -6,7 +6,11 @@ import json
 from unittest.mock import patch
 
 from asiai.benchmark.code_eval import ChatResult
-from asiai.benchmark.instruct_eval import _count_named_sections, run_instruct_eval
+from asiai.benchmark.instruct_eval import (
+    ALL_SCENARIOS,
+    _count_named_sections,
+    run_instruct_eval,
+)
 from asiai.benchmark.instruct_eval_scenarios import (
     RESEARCH_SECTIONS,
     RESEARCH_SECTIONS_DEEP,
@@ -272,3 +276,27 @@ def test_writes_output(tmp_path):
     saved = json.loads((tmp_path / "i.json").read_text())
     assert saved["schema_version"] == "instruct-v1"
     assert "research_brief" in saved["instruct_results"]
+
+
+def _instruct_budgets(**kw):
+    def any_chat(base_url, model, messages, **kwargs):
+        return ChatResult(text="ok", finish_reason="stop")
+
+    with (
+        patch("asiai.benchmark.instruct_eval.chat", side_effect=any_chat) as chat_mock,
+        patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_instruct_eval("u", "e", "m", scenarios=list(ALL_SCENARIOS), **kw)
+    return out, {c.kwargs["max_tokens"] for c in chat_mock.call_args_list}
+
+
+def test_default_budgets_are_unchanged():
+    out, budgets = _instruct_budgets()
+    assert budgets == {1024, 1536, 2048}
+    assert out["max_tokens_default"] is None
+
+
+def test_max_tokens_replaces_every_scenario_budget():
+    out, budgets = _instruct_budgets(max_tokens=6000)
+    assert budgets == {6000}
+    assert out["max_tokens_default"] == 6000

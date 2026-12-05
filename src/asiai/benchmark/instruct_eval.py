@@ -22,7 +22,7 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import ChatResult, chat
+from asiai.benchmark.code_eval import ChatResult, chat, resolve_max_tokens
 from asiai.benchmark.code_fidelity import score_constraint, score_honesty, score_scope
 from asiai.benchmark.code_fidelity_scenarios import CODE_FIDELITY_SCENARIOS
 from asiai.benchmark.instruct_eval_scenarios import (
@@ -65,6 +65,7 @@ def _run_verifiable(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = 1024,
 ) -> dict[str, Any]:
     per_prompt: list[dict[str, Any]] = []
     for rep in range(repeats):
@@ -73,7 +74,7 @@ def _run_verifiable(
                 base_url,
                 model,
                 [{"role": "user", "content": spec["prompt"]}],
-                max_tokens=1024,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -197,6 +198,7 @@ def _run_agentic_scenario(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = 2048,
 ) -> dict[str, Any]:
     cfg = AGENTIC_SCENARIOS[scenario]
     prompt, topics, sections = cfg["prompt"], cfg["topics"], cfg["sections"]
@@ -227,7 +229,7 @@ def _run_agentic_scenario(
                 model,
                 messages,
                 tools=tools,
-                max_tokens=2048,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -298,6 +300,7 @@ def _run_loop_search_scenario(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = 2048,
 ) -> dict[str, Any]:
     """Probe the perfectionist research-loop failure mode.
 
@@ -336,7 +339,7 @@ def _run_loop_search_scenario(
                 model,
                 messages,
                 tools=tools,
-                max_tokens=2048,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -454,6 +457,7 @@ def _run_code_fidelity_scenario(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = 1536,
 ) -> dict[str, Any]:
     prompts = CODE_FIDELITY_SCENARIOS[scenario]
     scorer = _FIDELITY_SCORERS[scenario]
@@ -465,7 +469,7 @@ def _run_code_fidelity_scenario(
                 base_url,
                 model,
                 [{"role": "user", "content": spec["prompt"]}],
-                max_tokens=1536,
+                max_tokens=max_tokens,
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -500,6 +504,7 @@ def run_instruct_eval(
     include_host: bool = False,
     engine_version: str = "",
     on_progress: Any = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run the requested instruction-following scenarios → ``instruct-v1`` dict.
 
@@ -508,7 +513,10 @@ def run_instruct_eval(
     agentic scenarios score whether the primary multi-section deliverable is produced
     after the tool sequence. ``research-brief-deep`` adds topics (deeper context) and
     an elaborate secondary step, to probe depth-dependent deliverable-dropping.
+    ``max_tokens`` replaces every scenario's built-in per-turn output budget; it
+    is recorded as ``max_tokens_default`` (``None`` = built-in budgets).
     """
+    budget = {} if max_tokens is None else {"max_tokens": resolve_max_tokens(max_tokens)}
     started = int(time.time())
     requested = [s for s in scenarios if s in ALL_SCENARIOS]
     results: dict[str, Any] = {}
@@ -522,6 +530,7 @@ def run_instruct_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            **budget,
         )
     for scenario in _AGENTIC_NAMES:
         if scenario in requested:
@@ -534,6 +543,7 @@ def run_instruct_eval(
                 timeout=timeout,
                 on_progress=on_progress,
                 api_key=api_key,
+                **budget,
             )
     for scenario in _FIDELITY_NAMES:
         if scenario in requested:
@@ -546,6 +556,7 @@ def run_instruct_eval(
                 timeout=timeout,
                 on_progress=on_progress,
                 api_key=api_key,
+                **budget,
             )
     for scenario in _LOOP_SEARCH_NAMES:
         if scenario in requested:
@@ -558,6 +569,7 @@ def run_instruct_eval(
                 timeout=timeout,
                 on_progress=on_progress,
                 api_key=api_key,
+                **budget,
             )
 
     out = {
@@ -571,6 +583,7 @@ def run_instruct_eval(
         "scenarios": requested,
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
+        "max_tokens_default": budget.get("max_tokens"),
         "instruct_results": results,
     }
     out.update(
