@@ -238,17 +238,26 @@ class TestIOReportHardware:
         reading = sampler.sample()
         sampler.close()
 
-        # At idle, GPU should be >= 0 and CPU should be > 0
-        assert reading.gpu_watts >= 0.0
-        assert reading.cpu_watts > 0.0
-        assert reading.ane_watts >= 0.0
-        assert reading.dram_watts >= 0.0
-        assert reading.dcs_watts >= 0.0
         assert reading.interval_s > 0.5
-        assert reading.total_watts > 0.0
-        # soc_watts adds the DCS (DRAM controller) rail on top of total_watts.
-        assert reading.soc_watts >= reading.total_watts
-        assert reading.soc_joules > 0.0
+        assert reading.rails_present, "a real sample reads at least one energy channel"
+        assert reading.gpu_watts >= 0.0 and reading.ane_watts >= 0.0
+        # A required rail is either read or absent and zero. The CPU runs this
+        # test, so a CPU rail that is read cannot be at 0 W: counters that are
+        # not being refreshed make the rail absent instead.
+        for rail in ("cpu", "dram", "dcs", "gpu"):
+            watts = getattr(reading, f"{rail}_watts")
+            if rail in reading.rails_present:
+                assert watts >= 0.0
+            elif rail != "gpu" or "gpu_nj" not in reading.rails_present:
+                assert watts == 0.0, f"{rail} absent but reported {watts} W"
+        if "cpu" in reading.rails_present:
+            assert reading.cpu_watts > 0.0
+        if reading.has_required_rails:
+            # soc_watts adds the DCS (DRAM controller) rail on top of total_watts.
+            assert reading.soc_watts >= reading.total_watts > 0.0
+            assert reading.soc_joules > 0.0
+        else:
+            assert reading.soc_watts is None and reading.soc_joules is None
 
     def test_context_manager(self):
         """Test context manager usage."""
