@@ -203,7 +203,7 @@ def test_agentic_recording_v4_and_metadata(tmp_path):
             skip_quality_gates=True,
         )
 
-    assert out["schema_version"] == "agentic-v5"
+    assert out["schema_version"] == "agentic-v6"
     assert out["bench_mode"] == "agentic"
     assert out["hw_chip"] == "Apple M5 Max"
     assert out["powermode"] == 2
@@ -221,11 +221,15 @@ def test_agentic_recording_v4_and_metadata(tmp_path):
     assert fp["engine_rss_warm_mb"] == 20000.0  # warm phase present
 
 
-def test_repeats_without_restart_flags_cold_contamination():
-    """repeats>1 with no on_repeat restart → repeats 2..N start warm; the
-    result flags it instead of silently presenting them as cold."""
+def _repeat_run(**kwargs):
+    systems: list[str] = []
+
+    def single(**kw):
+        systems.append(kw["sys_msg"])
+        return _fake_single(**kw)
+
     with (
-        patch("asiai.benchmark.agentic._do_single_run", side_effect=_fake_single),
+        patch("asiai.benchmark.agentic._do_single_run", side_effect=single),
         patch("asiai.benchmark.agentic.time.sleep"),
     ):
         out = run_agentic_bench(
@@ -236,29 +240,32 @@ def test_repeats_without_restart_flags_cold_contamination():
             only=["cold"],
             repeats=3,
             skip_quality_gates=True,
+            **kwargs,
         )
-    assert out["cold_warm_repeats"] is True
+    return systems, out
 
 
-def test_repeats_with_restart_callback_stays_cold():
-    """on_repeat (auto-restart) fires once per extra repeat and clears the flag."""
+def test_repeats_without_restart_are_separate_sessions_and_flag_nothing():
+    """No repetition resends another's prompt, so no contamination is claimed."""
+    systems, out = _repeat_run()
+    assert len(set(systems)) == 3
+    assert "cold_warm_repeats" not in out
+
+
+def test_repeats_with_restart_callback_fire_once_per_extra_repeat():
     seen: list[int] = []
-    with (
-        patch("asiai.benchmark.agentic._do_single_run", side_effect=_fake_single),
-        patch("asiai.benchmark.agentic.time.sleep"),
-    ):
-        out = run_agentic_bench(
-            base_url="http://localhost:8080",
-            engine_name="llamacpp",
-            model="m.gguf",
-            pause=0,
-            only=["cold"],
-            repeats=3,
-            skip_quality_gates=True,
-            on_repeat=seen.append,
-        )
+    _, out = _repeat_run(on_repeat=seen.append)
     assert seen == [1, 2]  # called before repeats 2 and 3, not before repeat 1
-    assert out["cold_warm_repeats"] is False
+    assert "cold_warm_repeats" not in out
+
+
+def test_legacy_export_flagging_warm_repeats_still_shows_the_condition():
+    from asiai.benchmark.result_model import build_result
+
+    legacy = {"schema_version": "agentic-v5", "cold_warm_repeats": True, "runs": []}
+    assert "cold_warm_repeats" in build_result("agentic", legacy).conditions
+    current = {"schema_version": "agentic-v6", "runs": []}
+    assert "cold_warm_repeats" not in build_result("agentic", current).conditions
 
 
 def test_burst_recording_v2_and_metadata():
@@ -294,7 +301,7 @@ def test_burst_recording_v2_and_metadata():
 
 def _sample_data():
     return {
-        "schema_version": "agentic-v5",
+        "schema_version": "agentic-v6",
         "engine": "llamacpp",
         "model": "Qwopus3.6-35B-A3B-v1-MTP-Q4_K_S.gguf",
         "hw_chip": "Apple M5 Max",

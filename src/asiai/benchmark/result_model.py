@@ -557,6 +557,7 @@ def from_agentic(payload: dict) -> BenchResult:
         direction="higher",
     )
     conditions = _base_conditions(payload)
+    # Only exports older than agentic-v6 carry this flag.
     if payload.get("cold_warm_repeats"):
         conditions["cold_warm_repeats"] = "true (verdict rests on repeat 0's cold run)"
     # Decode throughput falls off with depth, so a tok/s figure is meaningless

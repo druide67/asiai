@@ -76,11 +76,9 @@ from asiai.engines.base import reasoning_delta
 
 logger = logging.getLogger("asiai.benchmark.agentic")
 
-# v4 (2026-06): self-describing runs — top-level machine_model, hw_chip,
-# os_version, ram_gb, cpu_cores, powermode, engine_version, bench_mode (via
-# collect_run_metadata) + a `footprint` summary (peak/warm engine RSS). v3
-# readers ignore the extra keys; no field was removed or renamed.
-SCHEMA_VERSION = "agentic-v5"
+# Changes with the protocol or the payload: points from different versions
+# measure different things and must not be aggregated.
+SCHEMA_VERSION = "agentic-v6"
 
 # Caveat on token counts: other tokenizers compress differently. Llama-3
 # averages ~4.0 chars/token on the same prose; the long-context phase
@@ -103,7 +101,7 @@ PHASES: tuple[AgenticPhase, ...] = (
     AgenticPhase("warm", SYS_A, USER_X, 400),
     AgenticPhase("prefix-test-1", SYS_A, USER_Y, 400),
     AgenticPhase("prefix-test-2", SYS_A, USER_X, 400),
-    # A never-seen user message (agentic-v5): SYS_A prefix hit, no full-prompt
+    # A never-seen user message: SYS_A prefix hit, no full-prompt
     # replay. With USER_Y a session-bank engine served this turn from its bank
     # and the phase measured session restore instead of prefix reuse.
     AgenticPhase("prefix-test-3", SYS_A, USER_Z, 400),
@@ -762,10 +760,9 @@ def run_agentic_bench(
         on_repeat: Optional callback ``on_repeat(repeat_idx)`` invoked at the
             START of each repetition AFTER the first (idx >= 1). The caller
             wires this to an engine restart when ``--agentic-auto-restart`` is
-            set, so the ``cold`` phase of every repetition is genuinely cold —
-            otherwise repeats 2..N start with the prefix cache already warmed
-            by the previous repetition, biasing the cold/prefix verdict. When
-            no restart is wired, ``cold_warm_repeats`` flags the contamination.
+            set, so every repetition also starts from a freshly loaded engine.
+            Without it the repetitions still share no prompt (see
+            ``session_nonce``), so none is served from another's cache.
         session_nonce: Token mixed into every system message, with the
             repetition index, so no repetition (or earlier campaign) can be
             served from a cache entry left by another. Random when None; pin it
@@ -801,17 +798,10 @@ def run_agentic_bench(
     if watcher is not None:
         watcher.__enter__()
     try:
-        cold_warm_repeats = False
         for repeat_idx in range(max(1, repeats)):
-            if repeat_idx >= 1:
-                if on_repeat is not None:
-                    # Caller restarts the engine here (auto-restart): keeps the
-                    # cold phase genuinely cold across repetitions.
-                    on_repeat(repeat_idx)
-                else:
-                    # No restart wired — repeats 2..N start warm. Flag it so
-                    # downstream consumers don't read the later cold runs as cold.
-                    cold_warm_repeats = True
+            if repeat_idx >= 1 and on_repeat is not None:
+                # Caller restarts the engine here (auto-restart).
+                on_repeat(repeat_idx)
             for phase in selected:
                 logger.info("[%s] starting (repeat %d/%d)", phase.name, repeat_idx + 1, repeats)
                 run = _do_single_run(
@@ -879,10 +869,6 @@ def run_agentic_bench(
         "extra_body": extra_body or {},
         "repeats": max(1, repeats),
         "session_nonce": nonce,
-        # True when repeats>1 ran without an inter-repeat restart: the cold
-        # phase of repeats 2..N was warmed by the previous repetition, so the
-        # prefix-cache verdict rests on repeat 0's cold run only.
-        "cold_warm_repeats": cold_warm_repeats,
         "phase_stats": _phase_stats(runs),
         "footprint": _summarize_footprint(runs),
         "context_depth": _summarize_context_depth(runs),

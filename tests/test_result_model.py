@@ -102,7 +102,7 @@ def _standard_payload() -> dict:
 
 def _agentic_payload() -> dict:
     return {
-        "schema_version": "agentic-v5",
+        "schema_version": "agentic-v6",
         "engine": "llamacpp",
         "model": "qwen3.5:4b",
         "started_at": NOW,
@@ -741,7 +741,7 @@ _AGENTIC_FULL_GATES = {
 @pytest.mark.parametrize("name", sorted(DOCUMENTED_GATES["agentic"]))
 def test_every_agentic_gate_name_is_buildable_and_can_fail(name):
     payload = {
-        "schema_version": "agentic-v5",
+        "schema_version": "agentic-v6",
         "engine": "mtplx",
         "model": "m",
         "runs": [],

@@ -83,8 +83,8 @@ interpretable across repeated identical runs, which only standard mode produces.
 
 The 1.11.0 audit overhaul changed several formulas; the metrics generation is
 tracked by `metrics_version = 4` (standard/leaderboard DB) and
-`SCHEMA_VERSION = agentic-v5` (agentic JSON). Points from different schema versions must never be aggregated
-with older v2/v1 points — the definitions differ:
+`SCHEMA_VERSION = agentic-v6` (agentic JSON). Points from different schema
+versions must never be aggregated — the definitions differ:
 
 - **Power headline is SoC, not GPU.** `soc_watts = gpu + cpu + ane + dram + dcs`
   (the DRAM-controller rail). On unified memory a decode is memory-bound and the
@@ -101,6 +101,11 @@ with older v2/v1 points — the definitions differ:
   channel (the Intel sysctl OID is dead on Apple Silicon).
 - **Variance**: `--runs N` repeats the agentic protocol; `phase_stats` reports
   per-phase median + CV. Confidence intervals use the Student-t quantile, not z=2.
+- **One session per repetition.** A session line (random token plus repetition
+  index, exported as `session_nonce`) heads every system message, so every
+  prompt is a few tokens longer than before and no repetition resends a prompt
+  of another: repetitions 2 to N start cold where they used to start on the
+  previous repetition's cache. The export no longer carries `cold_warm_repeats`.
 - **Output validity**: deterministic gates (`output_gates.py`) flag degenerate
   output; an engine below 80% valid is refused a ranking.
 - **Prefix-cache reuse** publishes a raw cross-family signal (`reuse_fraction`,
