@@ -820,8 +820,11 @@ _CODE_JUDGED_SUITES: tuple[str, ...] = ("coding", "coding_hard")
 # Highest share (%) of tool-call turns that may end on the length limit before
 # the ``truncation`` gate fails: past it the run measures the output budget.
 CODE_TRUNCATION_MAX_PCT = 5.0
+# Tool-call turns that may end in a request error (HTTP error, no response)
+# before the ``request_errors`` gate fails: such a turn measures the transport.
+CODE_REQUEST_ERRORS_MAX = 0
 CODE_GATE_NAMES: frozenset[str] = frozenset(
-    {"truncation", *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES)}
+    {"truncation", "request_errors", *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES)}
 )
 
 
@@ -847,6 +850,29 @@ def _code_truncation_gate(code_results: dict) -> Gate | None:
         "truncation",
         pct <= CODE_TRUNCATION_MAX_PCT,
         f"{pct}% of {scope} hit the length limit (max {CODE_TRUNCATION_MAX_PCT}%)",
+    )
+
+
+def _code_request_errors_gate(code_results: dict) -> Gate | None:
+    """Scored tool-call turns that ended in a request error, summed over suites."""
+    errors = 0
+    turns = 0
+    seen = False
+    for suite in _CODE_TOOLCALL_SUITES:
+        block = code_results.get(suite)
+        count = _num(block.get("count_request_errors")) if isinstance(block, dict) else None
+        if count is None:
+            continue
+        seen = True
+        errors += int(count)
+        turns += int(block.get("turns_scored") or 0)
+    if not seen:
+        return None
+    scope = f"{turns} tool-call turns" if turns else "tool-call turns"
+    return Gate(
+        "request_errors",
+        errors <= CODE_REQUEST_ERRORS_MAX,
+        f"{errors} of {scope} ended in a request error (max {CODE_REQUEST_ERRORS_MAX})",
     )
 
 
@@ -889,6 +915,9 @@ def from_code(payload: dict) -> BenchResult:
     truncation = _code_truncation_gate(cr)
     if truncation is not None:
         gates.append(truncation)
+    request_errors = _code_request_errors_gate(cr)
+    if request_errors is not None:
+        gates.append(request_errors)
     for suite in _CODE_JUDGED_SUITES:
         block = cr.get(suite)
         if not isinstance(block, dict):

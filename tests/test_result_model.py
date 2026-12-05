@@ -183,6 +183,7 @@ def _code_payload() -> dict:
                 "pct_schema_conform": 92.0,
                 "edit_turns_pct_clean": 88.0,
                 "count_empty_object_bug": 1,
+                "count_request_errors": 0,
             },
             "coding": {"tasks": [{"task": "lru", "judge": {}, "transcript": []}]},
         },
@@ -886,6 +887,56 @@ def test_truncation_gate_from_a_real_suite_summary():
     gate = _code_gates({"tool_call": _summarize_toolcall(per_turn)})["truncation"]
     assert gate.passed is False
     assert "25.0% of 4 tool-call turns" in gate.detail
+
+
+# --- code: request_errors gate -----------------------------------------------
+
+
+def _errors_block(turns: int, errors: int) -> dict:
+    return {**_toolcall_block(turns, 100.0), "count_request_errors": errors}
+
+
+def test_request_errors_gate_passes_without_a_request_error():
+    gate = _code_gates({"tool_call": _errors_block(8, 0)})["request_errors"]
+    assert gate.passed is True
+    assert "0 of 8 tool-call turns ended in a request error" in gate.detail
+
+
+def test_request_errors_gate_fails_on_a_single_request_error():
+    from asiai.benchmark.result_model import CODE_REQUEST_ERRORS_MAX
+
+    assert CODE_REQUEST_ERRORS_MAX == 0
+    gates = _code_gates({"tool_call": _errors_block(8, 0), "tool_call_stress": _errors_block(4, 1)})
+    assert gates["request_errors"].passed is False
+    assert "1 of 12 tool-call turns" in gates["request_errors"].detail
+    assert gates["truncation"].passed is True
+
+
+def test_request_errors_gate_is_absent_when_the_count_is_not_reported():
+    assert "request_errors" not in _code_gates({"tool_call": _toolcall_block(8, 100.0)})
+    assert "request_errors" not in _code_gates({"recovery": {"pct_recovered": 100.0}})
+
+
+def test_request_errors_gate_from_a_real_suite_summary():
+    from asiai.benchmark.code_eval import _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "expected_tool": "edit_file",
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "non_truncated": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+        "error": None,
+    }
+    clean = [dict(turn) for _ in range(4)]
+    assert _code_gates({"tool_call": _summarize_toolcall(clean)})["request_errors"].passed is True
+    failed = [*clean[:3], {**turn, "emitted_tool_call": False, "error": "HTTP 500"}]
+    gate = _code_gates({"tool_call": _summarize_toolcall(failed)})["request_errors"]
+    assert gate.passed is False
+    assert "1 of 4 tool-call turns" in gate.detail
 
 
 def test_documented_code_gates_cover_what_the_adapter_emits():

@@ -1059,3 +1059,21 @@ def test_truncation_gate_decides_the_exit_code(capsys):
     payload["code_results"]["tool_call"]["pct_non_truncated"] = 100.0
     args = argparse.Namespace(export=None, fail_on_gate="truncation")
     assert _gate_exit_code(args, "code", payload) == 0
+
+
+def test_request_errors_gate_decides_the_exit_code(capsys):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    block = {"turns_scored": 8, "pct_non_truncated": 100.0, "count_request_errors": 1}
+    payload = {"code_results": {"tool_call": block}}
+    for selected in ("request_errors", "all"):
+        args = argparse.Namespace(export=None, fail_on_gate=selected)
+        assert _gate_exit_code(args, "code", payload) == 2
+    assert "gate request_errors" in capsys.readouterr().err
+    args = argparse.Namespace(export=None, fail_on_gate="truncation")
+    assert _gate_exit_code(args, "code", payload) == 0
+    block["count_request_errors"] = 0
+    args = argparse.Namespace(export=None, fail_on_gate="request_errors")
+    assert _gate_exit_code(args, "code", payload) == 0

@@ -1262,6 +1262,13 @@ def _run_code_bench(args: argparse.Namespace) -> int:
             f"              empty_object_bug={bug_str}  "
             f"(edit-turns clean={tc['edit_turns_pct_clean']}%)"
         )
+        if tc.get("turns_not_run"):
+            print(
+                yellow(
+                    f"              {tc['turns_not_run']} turns not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
 
     if cr.get("tool_call"):
         _print_toolcall("tool-call", cr["tool_call"])
@@ -1273,6 +1280,13 @@ def _run_code_bench(args: argparse.Namespace) -> int:
             f"  recovery   : recovered={rec['pct_recovered']}%  looped={rec['pct_looped']}%  "
             f"repeated_failing={rec['pct_repeated_failing_call']}%"
         )
+        if rec.get("episodes_not_run"):
+            print(
+                yellow(
+                    f"              {rec['episodes_not_run']} episodes not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
     th = cr.get("thinking")
     if th:
         print(
@@ -1548,6 +1562,15 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
     if ir.get("order_control"):
         _print_agentic("order-control", ir["order_control"])
 
+    for key, block in ir.items():
+        if isinstance(block, dict) and block.get("episodes_not_run"):
+            print(
+                yellow(
+                    f"  {key}: {block['episodes_not_run']} episodes not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
+
     def _print_fidelity(label: str, block: dict) -> None:
         metrics = {k: v for k, v in block.items() if k.startswith(("pct_", "mean_"))}
         parts = "  ".join(f"{k}={v}" for k, v in metrics.items())
@@ -1637,6 +1660,13 @@ def _run_thinking_ablation_bench(args: argparse.Namespace) -> int:
             f"(+{cell['ctx_growth']})  "
             f"think_chars/turn={cell['reasoning_chars_mean']}"
         )
+        if cell.get("turns_not_run"):
+            print(
+                yellow(
+                    f"  {'':24}  {cell['turns_not_run']} turns not run "
+                    "(unusable tool-call arguments), excluded from the means"
+                )
+            )
 
     if args.thinking_ablation_output:
         print(f"\nSaved {args.thinking_ablation_output}")
