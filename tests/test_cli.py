@@ -1045,6 +1045,35 @@ def test_max_tokens_is_refused_where_it_would_be_ignored(bench_type, capsys):
     assert not any(mock.called for mock in mocks.values())
 
 
+# --- --keep-text ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("argv", "expected"), [([], False), (["--keep-text"], True)])
+def test_keep_text_reaches_the_instruct_eval(argv, expected):
+    class _StopError(Exception):
+        pass
+
+    engine = _make_mock_engine("llamacpp")
+    engine.api_key = None
+    with (
+        patch("asiai.cli._discover_engines", return_value=[engine]),
+        patch(
+            "asiai.benchmark.instruct_eval.run_instruct_eval", side_effect=_StopError
+        ) as eval_mock,
+    ):
+        with pytest.raises(_StopError):
+            main(["bench", "--instruct", "--model", "m", *argv])
+    assert eval_mock.call_args.kwargs["keep_text"] is expected
+
+
+@pytest.mark.parametrize("bench_type", ["standard", "agentic", "burst", "code", "language"])
+def test_keep_text_is_refused_outside_instruct(bench_type, capsys):
+    rc, mocks = _main_with_runners_patched(["bench", *_MODE_FLAGS[bench_type], "--keep-text"])
+    assert rc == 1
+    assert "--keep-text applies to" in capsys.readouterr().err
+    assert not any(mock.called for mock in mocks.values())
+
+
 def test_truncation_gate_decides_the_exit_code(capsys):
     import argparse
 

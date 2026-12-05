@@ -207,19 +207,21 @@ def verify(vtype: str, response: str, args: dict[str, Any], *, loose: bool = Fal
 def evaluate_prompt(response: str, instructions: list[dict[str, Any]]) -> dict[str, Any]:
     """Score one prompt's response against its list of ``{type, args}`` checks.
 
-    Returns per-instruction strict/loose results plus the prompt-level booleans
-    (all instructions obeyed) for both modes. An empty or whitespace-only
+    Returns per-instruction strict/loose results (``id`` is the instruction's own
+    id, else ``<position>:<type>``) plus the prompt-level booleans (all
+    instructions obeyed) for both modes. An empty or whitespace-only
     response is no answer: it fails every instruction, including the ones an
     empty string would satisfy vacuously (forbidden words, no commas, case).
     """
     empty = not response.strip()
     per: list[dict[str, Any]] = []
-    for ins in instructions:
+    for idx, ins in enumerate(instructions):
         vtype, args = ins["type"], ins.get("args", {})
         if vtype not in REGISTRY:
             raise KeyError(f"unknown instruction type: {vtype}")
         per.append(
             {
+                "id": str(ins.get("id") or f"{idx}:{vtype}"),
                 "type": vtype,
                 "strict": not empty and verify(vtype, response, args, loose=False),
                 "loose": not empty and verify(vtype, response, args, loose=True),

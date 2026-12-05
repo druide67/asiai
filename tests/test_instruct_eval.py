@@ -16,6 +16,7 @@ from asiai.benchmark.instruct_eval_scenarios import (
     RESEARCH_SECTIONS_DEEP,
     VERIFIABLE_PROMPTS,
 )
+from asiai.benchmark.instruct_verifiers import evaluate_prompt
 
 
 def _tc(name, args):
@@ -388,3 +389,114 @@ def test_max_tokens_replaces_every_scenario_budget():
     out, budgets = _instruct_budgets(max_tokens=6000)
     assert budgets == {6000}
     assert out["max_tokens_default"] == 6000
+
+
+# --- evidence of what was judged ----------------------------------------------
+
+_EVIDENCE_KEYS = {"completion_tokens", "finish_reason", "response_chars", "reasoning_chars"}
+_SECRET = "ZZ-JUDGED-TEXT-ZZ"
+_REASONING = "REASONING, WITH COMMAS AND CAPITALS"
+
+
+def _evidence_chat(base_url, model, messages, **kw):
+    """A complete agentic run whose answers carry a marker and separate reasoning."""
+    res = _good_chat_deep(base_url, model, messages, **kw)
+    res.text = f"{res.text}\n{_SECRET}"
+    res.finish_reason = "stop"
+    res.reasoning_text = _REASONING
+    res.completion_tokens = 7
+    return res
+
+
+def _run_all(chat, **kw):
+    with (
+        patch("asiai.benchmark.instruct_eval.chat", side_effect=chat),
+        patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+    ):
+        return run_instruct_eval("u", "e", "m", scenarios=list(ALL_SCENARIOS), **kw)
+
+
+def _scored_rows(out):
+    for block in out["instruct_results"].values():
+        yield from block.get("per_prompt", [])
+        yield from block.get("per_episode", [])
+
+
+def test_every_scored_row_carries_the_evidence_fields():
+    out = _run_all(_evidence_chat)
+    rows = list(_scored_rows(out))
+    assert len(out["instruct_results"]) == len(ALL_SCENARIOS)
+    assert rows
+    for row in rows:
+        assert _EVIDENCE_KEYS <= set(row), row
+        assert row["reasoning_chars"] >= len(_REASONING)
+        assert row["completion_tokens"] >= 7
+        assert row["response_chars"] > 0
+    for row in out["instruct_results"]["verifiable"]["per_prompt"]:
+        assert row["finish_reason"] == "stop"
+        assert row["instructions"]
+        for ins in row["instructions"]:
+            assert {"id", "strict", "loose"} <= set(ins)
+        ids = [ins["id"] for ins in row["instructions"]]
+        assert len(ids) == len(set(ids))
+    episode = out["instruct_results"]["research_brief"]["per_episode"][0]
+    assert episode["completion_tokens"] > 7  # summed over the turns
+    assert {s["id"] for s in episode["sections"]} == {
+        h.lstrip("# ").strip() for h in RESEARCH_SECTIONS
+    }
+
+
+def test_unreported_token_count_stays_none_and_no_reasoning_reads_zero():
+    out = _run_all(lambda *a, **kw: ChatResult(text="ok", finish_reason="stop"))
+    for row in _scored_rows(out):
+        assert row["completion_tokens"] is None
+        assert row["reasoning_chars"] == 0
+
+
+def test_no_model_text_is_exported_without_keep_text(tmp_path):
+    path = tmp_path / "i.json"
+    out = _run_all(_evidence_chat, out_path=str(path))
+    assert out["keep_text"] is False
+    raw = path.read_text()
+    assert _SECRET not in raw
+    assert _REASONING not in raw
+    assert all("text" not in row for row in _scored_rows(out))
+
+
+def test_keep_text_exports_the_judged_text_and_never_the_reasoning(tmp_path):
+    path = tmp_path / "i.json"
+    out = _run_all(_evidence_chat, out_path=str(path), keep_text=True)
+    assert out["keep_text"] is True
+    for row in _scored_rows(out):
+        assert _SECRET in row["text"]
+        assert len(row["text"]) == row["response_chars"]
+    assert _REASONING not in path.read_text()
+
+
+def test_reasoning_text_never_reaches_a_verifier():
+    seen = []
+
+    def spy(response, instructions):
+        seen.append(response)
+        return evaluate_prompt(response, instructions)
+
+    def chat(base_url, model, messages, **kw):
+        return ChatResult(text="a plain answer", reasoning_text=_REASONING, finish_reason="stop")
+
+    with patch("asiai.benchmark.instruct_eval.evaluate_prompt", side_effect=spy):
+        vf = _run_verifiable_with(chat)["instruct_results"]["verifiable"]
+    assert seen and set(seen) == {"a plain answer"}
+    by_id = {p["id"]: p for p in vf["per_prompt"]}
+    # The reasoning breaks both rules; the answer obeys them.
+    assert by_id["lowercase"]["prompt_strict"] is True
+    assert by_id["no_commas"]["prompt_strict"] is True
+
+
+def test_reasoning_only_answer_is_an_empty_answer():
+    def chat(base_url, model, messages, **kw):
+        return ChatResult(text="", reasoning_text=_REASONING, finish_reason="length")
+
+    vf = _run_verifiable_with(chat)["instruct_results"]["verifiable"]
+    assert vf["empty_responses"] == len(VERIFIABLE_PROMPTS)
+    assert vf["instruction_level_loose"] == 0.0
+    assert all(p["reasoning_chars"] == len(_REASONING) for p in vf["per_prompt"])

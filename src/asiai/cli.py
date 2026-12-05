@@ -981,6 +981,9 @@ def _preflight_bench_args(args: argparse.Namespace) -> int:
         modes = ", ".join(f"--{m}" for m in _MAX_TOKENS_MODES)
         print(red(f"✗ --max-tokens applies to {modes} only."), file=sys.stderr)
         return 1
+    if getattr(args, "keep_text", False) and bench_type != "instruct":
+        print(red("✗ --keep-text applies to --instruct only."), file=sys.stderr)
+        return 1
     enforce, only = _gate_selection(args)
     if enforce and only and _refuse_unknown_gates(only, bench_type):
         return 2
@@ -1530,6 +1533,7 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
         engine_version=engine_version,
         on_progress=print,
         max_tokens=getattr(args, "max_tokens", None),
+        keep_text=bool(getattr(args, "keep_text", False)),
     )
 
     ir = result.get("instruct_results", {})
@@ -1563,6 +1567,8 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
         _print_agentic("order-control", ir["order_control"])
 
     for key, block in ir.items():
+        if isinstance(block, dict) and block.get("empty_responses"):
+            print(yellow(f"  {key}: {block['empty_responses']} empty answers, scored as failed"))
         if isinstance(block, dict) and block.get("episodes_not_run"):
             print(
                 yellow(
@@ -2908,6 +2914,15 @@ def main(argv: list[str] | None = None) -> int:
         "--instruct-output",
         metavar="FILE",
         help="Write --instruct results to JSON file (legacy alias of --export FILE.json).",
+    )
+    bench_parser.add_argument(
+        "--keep-text",
+        action="store_true",
+        help=(
+            "With --instruct: also store the judged answer text of every prompt "
+            "and episode in the result (export and local run history). Off by "
+            "default: the result then holds lengths and verdicts, no model text."
+        ),
     )
     bench_parser.add_argument(
         "--instruct-scenario",

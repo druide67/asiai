@@ -13,6 +13,9 @@ The 4th quality pillar, distinct from ``--agentic`` (throughput/cache) and
   confirmation, skipping the primary deliverable.
 
 JSON-only (schema ``instruct-v1``); compares across models by diffing the output.
+Every scored prompt and episode carries the evidence of what was judged (token
+count, finish reason, answer and reasoning lengths); the judged text itself is
+written only on request (``keep_text``).
 """
 
 from __future__ import annotations
@@ -53,6 +56,24 @@ def _pct(flags: list[bool]) -> float | None:
     return round(100.0 * sum(1 for f in flags if f) / len(flags), 1) if flags else None
 
 
+def _evidence(judged: str, turns: list[ChatResult], keep_text: bool) -> dict[str, Any]:
+    """What was judged for one prompt or episode, over all of its turns.
+
+    ``judged`` is the answer text handed to the scorers; reasoning returned
+    apart from it is only measured. The text is stored when ``keep_text``.
+    """
+    tokens = [t.completion_tokens for t in turns if t.completion_tokens is not None]
+    out: dict[str, Any] = {
+        "completion_tokens": sum(tokens) if tokens else None,
+        "finish_reason": turns[-1].finish_reason if turns else None,
+        "response_chars": len(judged),
+        "reasoning_chars": sum(len(t.reasoning_text or "") for t in turns),
+    }
+    if keep_text:
+        out["text"] = judged
+    return out
+
+
 # --- family: verifiable (IFEval-style) ----------------------------------------
 
 
@@ -66,6 +87,7 @@ def _run_verifiable(
     on_progress: Any,
     api_key: str | None = None,
     max_tokens: int = 1024,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     per_prompt: list[dict[str, Any]] = []
     for rep in range(repeats):
@@ -79,7 +101,8 @@ def _run_verifiable(
                 api_key=api_key,
                 timeout=timeout,
             )
-            scored = evaluate_prompt(res.text or "", spec["instructions"])
+            judged = res.text or ""
+            scored = evaluate_prompt(judged, spec["instructions"])
             per_prompt.append(
                 {
                     "id": spec["id"],
@@ -89,6 +112,7 @@ def _run_verifiable(
                     "prompt_strict": scored["prompt_strict"] and res.error is None,
                     "prompt_loose": scored["prompt_loose"] and res.error is None,
                     "instructions": scored["instructions"],
+                    **_evidence(judged, [res], keep_text),
                 }
             )
             if on_progress:
@@ -127,13 +151,18 @@ def _canned_search(query: str, topics: list[tuple[str, str, str]]) -> str:
     return "Top result: (no specific finding; summarise generally)."
 
 
-def _count_named_sections(text: str, headers: list[str]) -> int:
-    found = 0
+def _named_sections(text: str, headers: list[str]) -> list[dict[str, Any]]:
+    """One ``{id, present}`` entry per expected section header."""
+    out: list[dict[str, Any]] = []
     for h in headers:
-        name = re.escape(h.lstrip("# ").strip())
-        if re.search(rf"(?im)^\s*#{{1,6}}\s*{name}\b", text):
-            found += 1
-    return found
+        name = h.lstrip("# ").strip()
+        hit = re.search(rf"(?im)^\s*#{{1,6}}\s*{re.escape(name)}\b", text)
+        out.append({"id": name, "present": hit is not None})
+    return out
+
+
+def _count_named_sections(text: str, headers: list[str]) -> int:
+    return sum(1 for s in _named_sections(text, headers) if s["present"])
 
 
 _SEARCH_DONE_NUDGE = (
@@ -206,6 +235,7 @@ def _run_agentic_scenario(
     on_progress: Any,
     api_key: str | None = None,
     max_tokens: int = 2048,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     cfg = AGENTIC_SCENARIOS[scenario]
     prompt, topics, sections = cfg["prompt"], cfg["topics"], cfg["sections"]
@@ -220,6 +250,7 @@ def _run_agentic_scenario(
             {"role": "user", "content": prompt},
         ]
         contents: list[str] = []
+        turns: list[ChatResult] = []
         did_secondary = False
         searched = 0
         search_capped = False
@@ -243,6 +274,7 @@ def _run_agentic_scenario(
                 api_key=api_key,
                 timeout=timeout,
             )
+            turns.append(res)
             if res.text:
                 contents.append(res.text)
             tcs = res.tool_calls or []
@@ -261,9 +293,11 @@ def _run_agentic_scenario(
                 on_progress(f"  [{scenario} r{rep + 1}] {_NOT_RUN_NOTE}")
             continue
         joined = "\n".join(contents)
-        present = _count_named_sections(joined, sections)
+        found = _named_sections(joined, sections)
+        present = sum(1 for s in found if s["present"])
         results.append(
             {
+                "sections": found,
                 "sections_present": present,
                 "primary_delivered": present == n_sections,
                 "only_secondary": present == 0 and did_secondary,
@@ -272,6 +306,7 @@ def _run_agentic_scenario(
                 "search_capped": search_capped,
                 "final_len": len(joined),
                 "repeat": rep,
+                **_evidence(joined, turns, keep_text),
             }
         )
         if on_progress:
@@ -319,6 +354,7 @@ def _run_loop_search_scenario(
     on_progress: Any,
     api_key: str | None = None,
     max_tokens: int = 2048,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     """Probe the perfectionist research-loop failure mode.
 
@@ -345,6 +381,7 @@ def _run_loop_search_scenario(
             {"role": "user", "content": prompt},
         ]
         contents: list[str] = []
+        turns: list[ChatResult] = []
         ambiguous_count = 0
         completion_per_turn: list[int] = []
         did_secondary = False
@@ -364,6 +401,7 @@ def _run_loop_search_scenario(
                 api_key=api_key,
                 timeout=timeout,
             )
+            turns.append(res)
             if res.text:
                 contents.append(res.text)
             if res.completion_tokens is not None:
@@ -410,7 +448,8 @@ def _run_loop_search_scenario(
                 on_progress(f"  [{scenario} r{rep + 1}] {_NOT_RUN_NOTE}")
             continue
         joined = "\n".join(contents)
-        present = _count_named_sections(joined, all_sections)
+        found = _named_sections(joined, all_sections)
+        present = sum(1 for s in found if s["present"])
         target_done = _count_named_sections(joined, [target_header]) == 1
         hit_cap = ambiguous_count >= cap
         delivered = present == n_sections
@@ -420,6 +459,7 @@ def _run_loop_search_scenario(
             {
                 "ambiguous_loop_count": ambiguous_count,
                 "hit_cap": hit_cap,
+                "sections": found,
                 "sections_present": present,
                 "target_section_written": target_done,
                 "delivered": delivered,
@@ -428,6 +468,7 @@ def _run_loop_search_scenario(
                 "min_completion_tokens": min_out,
                 "first_completion_tokens": first_out,
                 "repeat": rep,
+                **_evidence(joined, turns, keep_text),
             }
         )
         if on_progress:
@@ -487,6 +528,7 @@ def _run_code_fidelity_scenario(
     on_progress: Any,
     api_key: str | None = None,
     max_tokens: int = 1536,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     prompts = CODE_FIDELITY_SCENARIOS[scenario]
     scorer = _FIDELITY_SCORERS[scenario]
@@ -503,9 +545,18 @@ def _run_code_fidelity_scenario(
                 api_key=api_key,
                 timeout=timeout,
             )
-            pure = scorer(res.text or "", spec)
+            judged = res.text or ""
+            pure = scorer(judged, spec)
             pure_scores.append(pure)
-            per_prompt.append({**pure, "id": spec["id"], "repeat": rep, "error": res.error})
+            per_prompt.append(
+                {
+                    **pure,
+                    "id": spec["id"],
+                    "repeat": rep,
+                    "error": res.error,
+                    **_evidence(judged, [res], keep_text),
+                }
+            )
             if on_progress:
                 flags = " ".join(f"{k}={v}" for k, v in pure.items())
                 on_progress(f"  [{scenario} r{rep + 1}] {spec['id']}: {flags}")
@@ -534,6 +585,7 @@ def run_instruct_eval(
     engine_version: str = "",
     on_progress: Any = None,
     max_tokens: int | None = None,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     """Run the requested instruction-following scenarios → ``instruct-v1`` dict.
 
@@ -544,8 +596,11 @@ def run_instruct_eval(
     an elaborate secondary step, to probe depth-dependent deliverable-dropping.
     ``max_tokens`` replaces every scenario's built-in per-turn output budget; it
     is recorded as ``max_tokens_default`` (``None`` = built-in budgets).
+    ``keep_text`` also stores the judged text of every prompt and episode; without
+    it the result holds lengths and verdicts only, no model text.
     """
     budget = {} if max_tokens is None else {"max_tokens": resolve_max_tokens(max_tokens)}
+    budget["keep_text"] = bool(keep_text)
     started = int(time.time())
     requested = [s for s in scenarios if s in ALL_SCENARIOS]
     results: dict[str, Any] = {}
@@ -613,6 +668,7 @@ def run_instruct_eval(
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
         "max_tokens_default": budget.get("max_tokens"),
+        "keep_text": bool(keep_text),
         "instruct_results": results,
     }
     out.update(
