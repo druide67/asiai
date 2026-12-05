@@ -1,17 +1,19 @@
 """Version normalization and comparison.
 
-The hard part is reconciling the *four* live representations of a
-llama.cpp version that flow through asiai:
+The hard part is reconciling the live representations of a llama.cpp
+version that flow through asiai:
 
 - ``"b8180-d979f2b17"`` — raw ``build_info`` string from ``/props``
 - ``"8180"`` — bare build number returned by ``detect_engine_type``
 - ``"0.0.8180"`` — the adapter's parsed ``build_info.version``
 - ``"b8200"`` — a GitHub release tag
+- ``"1.0.0"`` — a release number, as a package manager reports it
 
-Under the ``llamacpp_build`` scheme all four must collapse to the single
-build integer ``(8180,)`` / ``(8200,)`` or the status will be perpetually
-wrong. The ``semver`` and ``git_tag`` schemes handle the common
-``1.2.3`` / ``v1.2.3`` shapes.
+Under the ``llamacpp_build`` scheme the first four collapse to the single
+build integer ``(8180,)`` / ``(8200,)``. A release number is a different
+coordinate: it normalizes as semver and is never ordered against a build
+counter (see :func:`comparable`). The ``semver`` and ``git_tag`` schemes
+handle the common ``1.2.3`` / ``v1.2.3`` shapes.
 """
 
 from __future__ import annotations
@@ -24,6 +26,9 @@ from asiai.versions.models import EngineVersionReport, VersionStatus
 # (``v1.2.3``, ``b8200``). Splits on ``.``, ``-``, ``+``, ``_``.
 _SPLIT_RE = re.compile(r"[.\-+_]")
 _LEADING_INT_RE = re.compile(r"^(\d+)")
+# A llama.cpp release number: three dotted fields with a non-zero major.
+# ``0.0.8180`` is the legacy spelling of build 8180, not a release.
+_LLAMACPP_RELEASE_RE = re.compile(r"^[vV]?([1-9]\d*)\.(\d+)\.(\d+)")
 
 
 def normalize(raw: str | None, scheme: str = "semver") -> tuple[int, ...]:
@@ -39,6 +44,7 @@ def normalize(raw: str | None, scheme: str = "semver") -> tuple[int, ...]:
         normalize("b8180-d979f2b17", "llamacpp_build") -> (8180,)
         normalize("8180", "llamacpp_build")            -> (8180,)
         normalize("0.0.8180", "llamacpp_build")        -> (8180,)
+        normalize("1.0.0", "llamacpp_build")           -> (1, 0, 0)
         normalize("latest")                         -> ()
     """
     if not raw:
@@ -78,9 +84,16 @@ def _normalize_llamacpp_build(s: str) -> tuple[int, ...]:
     *last* numeric field. ``0.0.8180`` -> 8180, ``8180`` -> 8180,
     ``b8180-d979f2b17`` -> 8180, ``b8200`` -> 8200. The trailing git short
     hash (``d979f2b17``) has no leading digit after the split on ``-`` so it
-    is discarded.
+    is discarded. A release number (``1.0.0``) keeps its three fields.
     """
+    release = _LLAMACPP_RELEASE_RE.match(s)
+    if release:
+        return tuple(int(g) for g in release.groups())
     s = _strip_prefix(s)
+    # ``b1-b019be0``: the field after the dash is a commit hash even when it
+    # starts with a digit, so only the counter before it is the build.
+    if "-" in s:
+        s = s.split("-", 1)[0]
     nums: list[int] = []
     for field_str in _SPLIT_RE.split(s):
         m = _LEADING_INT_RE.match(field_str)
@@ -89,6 +102,22 @@ def _normalize_llamacpp_build(s: str) -> tuple[int, ...]:
     if not nums:
         return ()
     return (nums[-1],)
+
+
+def comparable(a: str | None, b: str | None, scheme: str = "semver") -> bool:
+    """Whether *a* and *b* can be ordered against each other under *scheme*.
+
+    Both must parse. Under ``llamacpp_build`` a release number (``1.0.0``)
+    and a build counter (``b1-b019be0``) are different coordinates: neither
+    equality nor order between them means anything.
+    """
+    ta = normalize(a, scheme)
+    tb = normalize(b, scheme)
+    if not ta or not tb:
+        return False
+    if scheme == "llamacpp_build":
+        return (len(ta) == 3) == (len(tb) == 3)
+    return True
 
 
 def compare(a: str | None, b: str | None, scheme: str = "semver") -> int:
@@ -114,8 +143,10 @@ def derive_status(report: EngineVersionReport, scheme: str = "semver") -> Versio
 
     Precedence:
       1. nothing installed -> NOT_INSTALLED
-      2. running present and != installed -> RUNNING_STALE (process
-         predates an upgrade; a restart would reconcile them)
+      2. running present, comparable to installed and different ->
+         RUNNING_STALE (process predates an upgrade; a restart would
+         reconcile them). A running version that cannot be ordered against
+         the installed one proves nothing and is skipped.
       3. available present and installed < available -> UPGRADE_AVAILABLE
       4. all parseable and installed >= available -> UP_TO_DATE
       5. otherwise -> UNKNOWN
@@ -134,14 +165,14 @@ def derive_status(report: EngineVersionReport, scheme: str = "semver") -> Versio
 
     # A running process on a different version than what's installed means
     # the binary was upgraded under a live process.
-    if running and normalize(installed, scheme) and normalize(running, scheme):
+    if running and comparable(running, installed, scheme):
         if compare(running, installed, scheme) != 0:
             return VersionStatus.RUNNING_STALE
 
     if available:
-        cmp = compare(installed, available, scheme)
-        if normalize(installed, scheme) == () or normalize(available, scheme) == ():
+        if not comparable(installed, available, scheme):
             return VersionStatus.UNKNOWN
+        cmp = compare(installed, available, scheme)
         if cmp < 0:
             return VersionStatus.UPGRADE_AVAILABLE
         return VersionStatus.UP_TO_DATE

@@ -55,6 +55,12 @@ llama.cpp` bumped the binary, but the `llama-server` process you started
 last week is still the old build. The fix is `aisctl restart llamacpp`
 (or whatever your engine is), not another upgrade.
 
+llama.cpp reports two kinds of version: a release number (`1.0.0`, what
+Homebrew installs) and the build string its server answers
+(`b1-b019be0`). The two cannot be ordered against each other, so a row
+that pairs them is never marked `running-stale`; the row still shows both
+values.
+
 ## Web dashboard
 
 `asiai web` gains a **/versions** page: the same three-column table with
