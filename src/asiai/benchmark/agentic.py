@@ -626,8 +626,16 @@ def _thinking_requested_off(extra_body: dict[str, Any] | None) -> bool:
     return ctk.get("enable_thinking") is False or extra_body.get("think") is False
 
 
+# Engines that stream reasoning inside ``content`` when the request carries no
+# tool: the split cannot be recovered client-side, so "no reasoning seen" proves
+# nothing for them.
+_INLINE_REASONING_WITHOUT_TOOLS = frozenset({"mlxserve"})
+
+
 def _summarize_thinking(
-    runs: list[AgenticRun], extra_body: dict[str, Any] | None
+    runs: list[AgenticRun],
+    extra_body: dict[str, Any] | None,
+    engine_name: str | None = None,
 ) -> dict[str, Any]:
     """Guard: is this run's reasoning regime known, and is it comparable?
 
@@ -652,6 +660,10 @@ def _summarize_thinking(
     absent          nothing asked, none streamed — comparable
     ==============  =========================================================
 
+    ``unseparated`` is a fifth case: the engine is known to stream reasoning
+    inside ``content`` for this kind of request, so an empty reasoning channel
+    is not evidence and the run is not comparable.
+
     ``unrequested`` is not comparable even though nothing malfunctioned: a run
     that spends its token budget reasoning is not measuring the same thing as a
     run that answers. Ranking one against the other compares an engine that
@@ -663,14 +675,21 @@ def _summarize_thinking(
         status = "off_ignored" if reasoning_detected else "off_honoured"
     else:
         status = "unrequested" if reasoning_detected else "absent"
+    unseparated = (
+        not reasoning_detected
+        and (engine_name or "").split("-")[0] in _INLINE_REASONING_WITHOUT_TOOLS
+        and not (extra_body or {}).get("tools")
+    )
+    if unseparated:
+        status = "unseparated"
     return {
         "requested_off": requested_off,
         "reasoning_detected": reasoning_detected,
         # Kept for schema compatibility; prefer ``comparable``, which is never
         # vacuous. See the table above for why the two differ on `unrequested`.
-        "honoured": (not requested_off) or (not reasoning_detected),
+        "honoured": not unseparated and ((not requested_off) or (not reasoning_detected)),
         "status": status,
-        "comparable": not reasoning_detected,
+        "comparable": not reasoning_detected and not unseparated,
     }
 
 
@@ -830,7 +849,7 @@ def run_agentic_bench(
         "other_engines_resident": other_engines,
         "thermal": summarize_thermal(runs),
         "output_validity": _summarize_output(runs),
-        "thinking": _summarize_thinking(runs, extra_body),
+        "thinking": _summarize_thinking(runs, extra_body, engine_name),
         "sampling": _summarize_sampling(runs, extra_body),
     }
     if watcher is not None:

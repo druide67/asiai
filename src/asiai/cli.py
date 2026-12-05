@@ -50,6 +50,7 @@ def _engine_classes() -> dict[str, type]:
     from asiai.engines.ollama import OllamaEngine
     from asiai.engines.omlx import OmlxEngine
     from asiai.engines.rapidmlx import RapidMlxEngine
+    from asiai.engines.splash import SplashEngine
     from asiai.engines.vllm_mlx import VllmMlxEngine
     from asiai.engines.vmlx import VmlxEngine
 
@@ -59,6 +60,7 @@ def _engine_classes() -> dict[str, type]:
         "mlxlm": MlxLmEngine,
         "mlxvlm": MlxVlmEngine,
         "mlxserve": MlxServeEngine,
+        "splash": SplashEngine,
         "llamacpp": LlamaCppEngine,
         "omlx": OmlxEngine,
         "rapidmlx": RapidMlxEngine,

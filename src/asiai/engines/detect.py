@@ -39,6 +39,7 @@ _PORT_PROCESS_MAP: dict[str, str] = {
     "rapid-mlx": "rapidmlx",
     "mtplx": "mtplx",
     "mlx-serve": "mlxserve",
+    "splash": "splash",
 }
 
 _TURBO_CACHE_PATTERNS = ["turbo2", "turbo3", "turbo4"]
@@ -223,6 +224,21 @@ def _owned_by_mlx_serve(models: dict | None) -> bool:
     return any(isinstance(e, dict) and e.get("owned_by") == "mlx-serve" for e in entries)
 
 
+def _owned_by_splash(models: dict | None) -> bool:
+    """True when a /v1/models payload carries an ``owned_by: "splash"`` entry."""
+    if not isinstance(models, dict):
+        return False
+    entries = models.get("data") or []
+    return any(isinstance(e, dict) and e.get("owned_by") == "splash" for e in entries)
+
+
+def _splash_version(base_url: str) -> str:
+    """Splash has no version endpoint: read the Homebrew keg of the serving process."""
+    from asiai.collectors.system import running_engine_version
+
+    return running_engine_version(base_url, ("splash",))
+
+
 def _mlx_serve_version(base_url: str, kw: dict) -> str:
     """mlx-serve reports its version in /props once a model is loaded, and
     under the Ollama-style /api/version at any time."""
@@ -292,6 +308,10 @@ def detect_engine_type(
         # has to be recognised before 2b.
         if _owned_by_mlx_serve(data):
             return "mlxserve", _mlx_serve_version(base_url, _kw)
+
+        # Splash answers /health but not /props, so it would fall through to mlx-lm.
+        if _owned_by_splash(data):
+            return "splash", _splash_version(base_url)
 
         # 2b. llama.cpp: /health {"status":"ok"} AND /props must respond
         health_data, _ = http_get_json(f"{base_url}/health", **_kw)

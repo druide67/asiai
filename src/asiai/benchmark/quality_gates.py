@@ -268,6 +268,8 @@ _ENGINE_PROCESS_PATTERNS: dict[str, str | tuple[str, ...]] = {
     "mtplx": "mtplx.server",
     # Trailing space: the binary name, never a directory that merely contains it.
     "mlxserve": "mlx-serve ",
+    # The Homebrew wrapper execs its bundled Python on launcher.py: match both forms.
+    "splash": ("splash serve", "splash/libexec/install/launcher.py serve"),
 }
 
 

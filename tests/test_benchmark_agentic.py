@@ -535,3 +535,19 @@ def test_context_depth_groups_survive_a_short_only_run():
     d = ag._summarize_context_depth([ag.AgenticRun(phase="cold", prompt_tokens=7528)])
     assert d["short"]["n"] == 1
     assert d["long"]["median"] is None
+
+
+def test_thinking_gate_flags_engines_that_inline_reasoning_without_tools():
+    import asiai.benchmark.agentic as ag
+
+    silent = [ag.AgenticRun(phase="cold", reasoning_chars=0)]
+    split = [ag.AgenticRun(phase="cold", reasoning_chars=120)]
+    tools = {"tools": [{"type": "function", "function": {"name": "noop"}}]}
+
+    inline = ag._summarize_thinking(silent, None, "mlxserve")
+    assert inline["status"] == "unseparated"
+    assert inline["comparable"] is False and inline["honoured"] is False
+
+    assert ag._summarize_thinking(silent, tools, "mlxserve")["status"] == "absent"
+    assert ag._summarize_thinking(split, tools, "mlxserve")["status"] == "unrequested"
+    assert ag._summarize_thinking(silent, None, "llamacpp")["status"] == "absent"

@@ -1007,6 +1007,24 @@ class TestDetectCascade:
 
         assert (engine, version) == ("mlxserve", "")
 
+    def test_detect_splash_by_owned_by(self):
+        """Splash has /health but no /props: without owned_by it reads as mlx-lm."""
+
+        def fake_get(url, **kwargs):
+            if url.endswith("/v1/models"):
+                return {"data": [{"id": "m", "owned_by": "splash"}]}, {}
+            if url.endswith("/health"):
+                return {"status": "ok"}, {}
+            return None, {}
+
+        with (
+            patch("asiai.engines.detect.http_get_json", side_effect=fake_get),
+            patch("asiai.collectors.system.running_engine_version", return_value="1.7.2"),
+        ):
+            engine, version = detect_engine_type("http://localhost:8000")
+
+        assert (engine, version) == ("splash", "1.7.2")
+
     def test_detect_omlx_via_owned_by(self):
         """oMLX: /v1/models with owned_by:'omlx' -> detected as omlx."""
 
