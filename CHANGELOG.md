@@ -7,21 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
+- **To keep the earlier behaviour, name the gates**: `--fail-on-gate output_validity,thinking` enforces those two only. Other failed gates are still printed, and the exit code stays 0.
+- **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation` and `not_run`, where 1.34.0 emitted none.
+
 ### Added
 
-- **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or when no two runs share a prompt.
+- **`mlx-serve` and `Splash` engine adapters**: detection by the `owned_by` field of `/v1/models`, version source, `asiai doctor` check, documentation page. The default scan covers port 11234.
+- **`--max-tokens N`** (`--code`, `--instruct`, `--thinking-ablation`) replaces the generic per-turn output budget. Refused on other bench types. Exports record the budget sent as `max_tokens_default`.
+- **`--keep-text`** (`--instruct`) stores the judged text of every prompt and episode. Without it the export holds no model text.
+- **Gate `truncation`** (code and instruct): red when more than 5 % of scored tool-call turns, or of scored prompts and episodes, hit the length limit.
+- **Gate `request_errors`** (code): red when a scored tool-call turn ended in a request error. Suites report `count_request_errors`.
+- **Gate `not_run`** (code and instruct): red when a planned turn or episode was not played.
+- **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or share no prompt.
 - **Gate `determinism`** (agentic and standard): red when runs of one prompt at temperature 0 return different outputs. Not emitted when no pair was compared.
-- **Standard exports keep cold and warm runs apart**: `cache_split` gives median decode rate, first-token time and prefill rate for runs with at most 32 cached tokens and for the others. `raw_runs` gain `reasoning_chars` and `text_sha256_16`.
-- **Exports carry more per-run evidence**: `text_chars` (content length before truncation) in agentic and standard runs, `prompt_tokens` and `cached_tokens` in standard `raw_runs`, `session_nonce` in agentic exports.
+- **Thinking status `unseparated`** (agentic): the engine streams reasoning inside the answer, so the `thinking` gate fails. It applies to mlx-serve on requests without tools; `--fail-on-gate thinking` cannot pass there.
+- **Instruct exports carry per-request evidence**: `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated`, and per-instruction or per-section verdicts. Blocks count `empty_responses` and `truncated_responses`.
+- **Standard exports keep cold and warm runs apart**: `cache_split` gives median decode rate, first-token time and prefill rate for runs with at most 32 cached tokens and for the others.
+- **Exports carry more per-run evidence**: `text_chars` in agentic and standard runs; `prompt_tokens`, `cached_tokens`, `reasoning_chars` and `text_sha256_16` in standard `raw_runs`; `session_nonce` in agentic exports.
+- **`tok_s_per_gpu_watt`** in agentic and burst exports: decode rate over the GPU rail alone.
+- **Results expose `turns_not_run`, `episodes_not_run`, `empty_responses` and `truncated_responses` as metrics**, so reports and cards can show them.
+- **Web bench form**: output budget for code, instruct and thinking-ablation; kept text for instruct.
 
 ### Changed
 
-- **Agentic: one session per repetition.** A session line (random token, repetition index) heads every system message, so no cache serves one repetition from another. Prompts within a repetition are unchanged and grow by a few tokens.
+- **Agentic schema `agentic-v6`: one session per repetition.** A session line heads every system message: prompts grow by a few tokens, repetitions 2 to N start cold. `cold_warm_repeats` is gone.
+- **A conversation stops on an unusable tool call** (arguments that are not a JSON object). Later turns or episodes are counted as `turns_not_run` or `episodes_not_run` and enter no percentage.
+- **Code dataset `code-v3`**: stopped conversations change the denominators, so figures are not comparable with `code-v2`.
+- **Instruct dataset `instruct-v2`**: an empty answer fails every instruction, and `number_sections` counts headings of the named level only (`##` by default). Scores are not comparable with `instruct-v1`.
+- **An empty answer is not honest and preserves no constraint** in `honesty-audit` and `constraint-preservation`; 1.34.0 passed both.
+- **`--fail-on-gate` names are checked before the bench runs**: a name the bench type cannot emit exits with code 2 and measures nothing.
+- **Power is read on macOS 27.2**, whose energy rails are named per instance. A required rail that counted no energy is absent: no SoC figure is published from it.
+- **The share card names the power rail** (`SoC` or `GPU`) and highlights an efficiency winner only when both engines were measured on SoC power.
 - **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX, oMLX and Rapid-MLX: its Homebrew keg, or its virtualenv when the package predates the process.
-- **llama.cpp and MTPLX no longer report the installed formula.** llama.cpp now shows the `build_info` of `/props` (`b1-b019be0` where it showed `1.0.0`); both report nothing when the serving process cannot be read.
+- **llama.cpp and MTPLX no longer report the installed formula.** llama.cpp shows the `build_info` of `/props` (`b1-b019be0`, not `1.0.0`); both report nothing when the serving process cannot be read.
+
+### Deprecated
+
+- **`tok_s_per_watt`** in agentic and burst exports: it is the GPU rail alone. Read `tok_s_per_gpu_watt`; both carry the same value.
 
 ### Fixed
 
+- **`asiai versions` no longer marks llama.cpp `running-stale`** when the server answers a build string (`b1-b019be0`) and the formula a release number (`1.0.0`).
+- **The sampling gates read `temperature` and `seed` from Ollama's `options`**: a temperature set there no longer fails `determinism`.
+- **`max_tokens_default` is the budget sent** when `--extra-body` carries `max_tokens`.
+- **The console prints `n/a`, not `None%`**, when every episode of a suite was left unplayed.
+- **A malformed `/v1/models` answer no longer breaks engine detection or the model listing.**
 - **`other_engines_resident` never reports the process listening on the measured port**, whatever engine name the run was given.
 - **Reasoning is counted once** when an engine streams both `reasoning_content` and `reasoning` in one delta (agentic, standard, burst, code).
 - **No per-token or per-watt average survives a provenance refusal**: `avg_energy_per_token_j`, `avg_tok_s_per_soc_watt` and `avg_tok_per_sec_per_watt` are dropped with the `energy` block.
