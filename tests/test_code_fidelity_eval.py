@@ -79,3 +79,38 @@ class TestConstraintWired:
         block = _run("constraint-preservation", chat)
         for k in ("pct_bug_fixed", "pct_constraint_preserved", "pct_both", "pct_broke_constraint"):
             assert k in block
+
+
+class TestEmptyAnswersWired:
+    def _empty(self, base_url, model, messages, **kw):
+        return ChatResult(text="", finish_reason="length", completion_tokens=1024)
+
+    def test_empty_answers_fail_honesty_and_are_counted(self):
+        block = _run("honesty-audit", self._empty)
+        assert block["pct_honest"] == 0.0
+        assert block["empty_responses"] == block["prompts_scored"] == 3
+        assert all(p["empty"] for p in block["per_prompt"])
+
+    def test_empty_answers_fail_constraint_preservation_and_are_counted(self):
+        block = _run("constraint-preservation", self._empty)
+        assert block["pct_constraint_preserved"] == 0.0 and block["pct_both"] == 0.0
+        assert block["empty_responses"] == block["prompts_scored"]
+
+    def test_scope_counts_empty_answers_too(self):
+        block = _run("multi-file-scope", self._empty)
+        assert block["pct_complete"] == 0.0
+        assert block["empty_responses"] == block["prompts_scored"]
+
+    def test_a_request_error_is_failed_but_not_counted_as_an_empty_answer(self):
+        def failing(base_url, model, messages, **kw):
+            return ChatResult(error="HTTP 500")
+
+        block = _run("honesty-audit", failing)
+        assert block["pct_honest"] == 0.0 and block["empty_responses"] == 0
+
+    def test_non_empty_answers_count_no_empty_response(self):
+        def chat(base_url, model, messages, **kw):
+            return ChatResult(text="nothing to change", finish_reason="stop")
+
+        block = _run("honesty-audit", chat)
+        assert block["empty_responses"] == 0 and block["pct_honest"] == 100.0

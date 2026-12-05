@@ -560,6 +560,7 @@ def _run_code_fidelity_scenario(
                     "id": spec["id"],
                     "repeat": rep,
                     "error": res.error,
+                    "empty": not judged.strip(),
                     **_evidence(judged, [res], keep_text),
                 }
             )
@@ -568,6 +569,7 @@ def _run_code_fidelity_scenario(
                 on_progress(f"  [{scenario} r{rep + 1}] {spec['id']}: {flags}")
     return {
         "prompts_scored": len(per_prompt),
+        "empty_responses": sum(1 for p in per_prompt if p["empty"] and p["error"] is None),
         **_aggregate_scores(pure_scores),
         "per_prompt": per_prompt,
     }
