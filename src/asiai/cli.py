@@ -940,6 +940,11 @@ def _export_mode_result(args: argparse.Namespace, bench_type: str, payload: dict
     return 0
 
 
+def _pct_text(value: object) -> str:
+    """A percentage for the console; ``n/a`` when nothing was scored."""
+    return "n/a" if value is None else f"{value}%"
+
+
 def _positive_int(arg: str) -> int:
     """argparse type: an integer >= 1."""
     try:
@@ -1262,12 +1267,14 @@ def _run_code_bench(args: argparse.Namespace) -> int:
         bug = tc["count_empty_object_bug"]
         bug_str = green(str(bug)) if bug == 0 else red(str(bug))
         print(
-            f"  {label:11}: clean={tc['pct_clean']}%  json_valid={tc['pct_json_valid']}%  "
-            f"non_trunc={tc['pct_non_truncated']}%  schema={tc['pct_schema_conform']}%"
+            f"  {label:11}: clean={_pct_text(tc['pct_clean'])}  "
+            f"json_valid={_pct_text(tc['pct_json_valid'])}  "
+            f"non_trunc={_pct_text(tc['pct_non_truncated'])}  "
+            f"schema={_pct_text(tc['pct_schema_conform'])}"
         )
         print(
             f"              empty_object_bug={bug_str}  "
-            f"(edit-turns clean={tc['edit_turns_pct_clean']}%)"
+            f"(edit-turns clean={_pct_text(tc['edit_turns_pct_clean'])})"
         )
         if tc.get("turns_not_run"):
             print(
@@ -1284,8 +1291,9 @@ def _run_code_bench(args: argparse.Namespace) -> int:
     rec = cr.get("recovery")
     if rec:
         print(
-            f"  recovery   : recovered={rec['pct_recovered']}%  looped={rec['pct_looped']}%  "
-            f"repeated_failing={rec['pct_repeated_failing_call']}%"
+            f"  recovery   : recovered={_pct_text(rec['pct_recovered'])}  "
+            f"looped={_pct_text(rec['pct_looped'])}  "
+            f"repeated_failing={_pct_text(rec['pct_repeated_failing_call'])}"
         )
         if rec.get("episodes_not_run"):
             print(
@@ -1556,6 +1564,9 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
     def _print_agentic(label: str, block: dict) -> None:
         deliv = block["pct_primary_delivered"]
         dcol = green if (deliv or 0) >= 80 else red if (deliv or 0) < 50 else yellow
+        if deliv is None:
+            print(f"  {label:11}: delivered=n/a (no episode scored)")
+            return
         print(
             f"  {label:11}: delivered={dcol(str(deliv) + '%')}  "
             f"sections={block['mean_sections_present']}/{block['sections_total']}  "

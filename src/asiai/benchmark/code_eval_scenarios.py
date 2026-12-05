@@ -11,15 +11,10 @@ boolean some templates stringify.
 
 from __future__ import annotations
 
-# Bumped to code-v2 when the tool-call stress suite gained its large-payload
-# cell (9 -> 11 turns). The payload SHAPE is unchanged, so ``SCHEMA_VERSION``
-# stays code-v1; what changed is the workload, and that is exactly the
-# distinction this constant exists for. It matters because several published
-# figures are RAW COUNTS, not ratios — ``count_empty_object_bug`` and
-# ``edit_turns_empty_object_bug`` grow with the number of opportunities, so a
-# code-v1 count and a code-v2 count are not the same measurement even when the
-# engine behaves identically. Compare counts only within one dataset version.
-DATASET_VERSION = "code-v2"
+# Identifies the workload and its scoring rules. Counts and percentages are
+# comparable only within one dataset version; ``SCHEMA_VERSION`` tracks the
+# payload shape instead.
+DATASET_VERSION = "code-v3"
 
 TOOLS: list[dict] = [
     {

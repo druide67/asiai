@@ -873,9 +873,54 @@ CODE_TRUNCATION_MAX_PCT = 5.0
 # Tool-call turns that may end in a request error (HTTP error, no response)
 # before the ``request_errors`` gate fails: such a turn measures the transport.
 CODE_REQUEST_ERRORS_MAX = 0
-CODE_GATE_NAMES: frozenset[str] = frozenset(
-    {"truncation", "request_errors", *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES)}
+# Planned turns, episodes or prompts that may be left unplayed before the
+# ``not_run`` gate fails: they are absent from every percentage of the run.
+NOT_RUN_MAX = 0
+_NOT_RUN_KEYS: tuple[tuple[str, str], ...] = (
+    ("turns_not_run", "turns"),
+    ("episodes_not_run", "episodes"),
+    ("prompts_not_run", "prompts"),
 )
+CODE_GATE_NAMES: frozenset[str] = frozenset(
+    {
+        "truncation",
+        "request_errors",
+        "not_run",
+        *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES),
+    }
+)
+INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"not_run"})
+# Counts a block carries next to its percentages, shown as metrics.
+_COUNT_METRICS: tuple[tuple[str, str], ...] = (
+    ("turns_not_run", "turns not run"),
+    ("episodes_not_run", "episodes not run"),
+    ("empty_responses", "empty responses"),
+)
+
+
+def _not_run_gate(blocks: dict) -> Gate | None:
+    """Planned turns, episodes and prompts left unplayed, summed over blocks."""
+    counts: dict[str, int] = {}
+    for block in blocks.values():
+        if not isinstance(block, dict):
+            continue
+        for key, unit in _NOT_RUN_KEYS:
+            value = _num(block.get(key))
+            if value is not None:
+                counts[unit] = counts.get(unit, 0) + int(value)
+    if not counts:
+        return None
+    total = sum(counts.values())
+    what = ", ".join(f"{n} {unit}" for unit, n in counts.items())
+    return Gate("not_run", total <= NOT_RUN_MAX, f"{what} planned but not run (max {NOT_RUN_MAX})")
+
+
+def _count_metrics(block: dict) -> list[MetricValue]:
+    return [
+        MetricValue(key, label, _num(block.get(key)), direction="lower")
+        for key, label in _COUNT_METRICS
+        if _num(block.get(key)) is not None
+    ]
 
 
 def _code_truncation_gate(code_results: dict) -> Gate | None:
@@ -947,6 +992,7 @@ def from_code(payload: dict) -> BenchResult:
                     direction="lower",
                 )
             )
+        metrics.extend(_count_metrics(block))
         hero = metrics[0] if metrics else None
         subjects.append(
             Subject(
@@ -968,6 +1014,9 @@ def from_code(payload: dict) -> BenchResult:
     request_errors = _code_request_errors_gate(cr)
     if request_errors is not None:
         gates.append(request_errors)
+    not_run = _not_run_gate(cr)
+    if not_run is not None:
+        gates.append(not_run)
     for suite in _CODE_JUDGED_SUITES:
         block = cr.get(suite)
         if not isinstance(block, dict):
@@ -1142,6 +1191,7 @@ def from_instruct(payload: dict) -> BenchResult:
             (m for m in metrics if m.key in ("prompt_level_strict", "pct_primary_delivered")),
             metrics[0] if metrics else None,
         )
+        metrics.extend(_count_metrics(block))
         subjects.append(
             Subject(
                 label=label,
@@ -1162,7 +1212,7 @@ def from_instruct(payload: dict) -> BenchResult:
             "scenarios": ", ".join(payload.get("scenarios") or []),
             **({"runs_per_prompt": str(payload["repeats"])} if payload.get("repeats") else {}),
         },
-        gates=[],
+        gates=[g for g in (_not_run_gate(ir),) if g is not None],
         provenance=_provenance(payload),
         headline=_headline_metric("instruct", payload),
         raw=payload,
@@ -1247,8 +1297,9 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
     "language": frozenset({"dataset_coverage", "fluency_judge"}),
     "burst": BURST_GATE_NAMES,
     "code": CODE_GATE_NAMES,
-    # instruct and thinking-ablation emit none. The CLI also accepts any name
-    # a finished result actually emitted.
+    "instruct": INSTRUCT_GATE_NAMES,
+    # thinking-ablation emits none. The CLI also accepts any name a finished
+    # result actually emitted.
     "agentic": frozenset(
         {
             "early_stop",

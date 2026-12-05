@@ -184,6 +184,7 @@ def _code_payload() -> dict:
                 "edit_turns_pct_clean": 88.0,
                 "count_empty_object_bug": 1,
                 "count_request_errors": 0,
+                "turns_not_run": 0,
             },
             "coding": {"tasks": [{"task": "lru", "judge": {}, "transcript": []}]},
         },
@@ -953,3 +954,105 @@ def test_documented_code_gates_cover_what_the_adapter_emits():
     payload["code_results"]["coding_hard"] = payload["code_results"]["coding"]
     emitted = {g.name for g in build_result("code", payload).gates}
     assert emitted == DOCUMENTED_GATES["code"]
+
+
+# --- code and instruct: not_run gate -----------------------------------------
+
+
+def _instruct_gates(instruct_results: dict) -> dict:
+    payload = {"instruct_results": instruct_results}
+    return {g.name: g for g in build_result("instruct", payload).gates}
+
+
+def test_not_run_gate_passes_when_every_planned_turn_was_played():
+    gate = _code_gates({"tool_call": {**_toolcall_block(8, 100.0), "turns_not_run": 0}})["not_run"]
+    assert gate.passed is True
+    assert "0 turns planned but not run (max 0)" in gate.detail
+
+
+def test_not_run_gate_fails_on_a_single_turn_not_run():
+    block = {**_toolcall_block(5, 100.0), "turns_not_run": 1}
+    gates = _code_gates({"tool_call": block, "recovery": {"episodes_not_run": 0}})
+    assert gates["not_run"].passed is False
+    assert "1 turns, 0 episodes planned but not run" in gates["not_run"].detail
+    assert gates["truncation"].passed is True
+
+
+def test_not_run_gate_fails_on_an_episode_not_run_with_nothing_scored():
+    recovery = {"episodes": 0, "episodes_not_run": 2, "pct_recovered": None}
+    assert _code_gates({"recovery": recovery})["not_run"].passed is False
+
+
+def test_not_run_gate_is_absent_when_the_counts_are_not_reported():
+    assert "not_run" not in _code_gates({"tool_call": _toolcall_block(8, 100.0)})
+    assert "not_run" not in _instruct_gates({"verifiable": {"prompts_scored": 3}})
+
+
+def test_not_run_gate_from_real_suite_summaries():
+    from asiai.benchmark.code_eval import _summarize_recovery, _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "non_truncated": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+        "expected_tool": "read_file",
+    }
+    played = {"tool_call": _summarize_toolcall([turn]), "recovery": _summarize_recovery([])}
+    assert _code_gates(played)["not_run"].passed is True
+    cut = {"tool_call": _summarize_toolcall([turn], not_run=[{"repeat": 0, "turn": 1}])}
+    assert _code_gates(cut)["not_run"].passed is False
+    stopped = {"recovery": _summarize_recovery([], 1)}
+    assert _code_gates(stopped)["not_run"].passed is False
+
+
+def test_instruct_not_run_gate_fails_on_an_episode_not_run():
+    block = {"episodes": 1, "episodes_not_run": 1, "pct_primary_delivered": 100.0}
+    gate = _instruct_gates({"research_brief": block})["not_run"]
+    assert gate.passed is False and "1 episodes planned but not run" in gate.detail
+    block["episodes_not_run"] = 0
+    assert _instruct_gates({"research_brief": block})["not_run"].passed is True
+
+
+def test_documented_instruct_gates_cover_what_the_adapter_emits():
+    blocks = {"research_brief": {"episodes": 1, "episodes_not_run": 0}}
+    assert set(_instruct_gates(blocks)) == DOCUMENTED_GATES["instruct"]
+
+
+# --- code and instruct: counts shown as metrics ------------------------------
+
+
+def _metrics(bench_type: str, key: str, block: dict) -> dict:
+    results_key = "code_results" if bench_type == "code" else "instruct_results"
+    subject = build_result(bench_type, {results_key: {key: block}}).subjects[0]
+    return {m.key: m.value for m in subject.metrics}
+
+
+def test_code_subjects_carry_the_not_run_counts():
+    tool_call = _metrics("code", "tool_call", {**_toolcall_block(5, 100.0), "turns_not_run": 3})
+    assert tool_call["turns_not_run"] == 3
+    recovery = _metrics("code", "recovery", {"episodes": 0, "episodes_not_run": 2})
+    assert recovery["episodes_not_run"] == 2
+
+
+def test_instruct_subjects_carry_empty_and_not_run_counts():
+    block = {
+        "prompts_scored": 25,
+        "prompt_level_strict": 72.0,
+        "empty_responses": 4,
+    }
+    result = build_result("instruct", {"instruct_results": {"verifiable": block}})
+    subject = result.subjects[0]
+    assert subject.hero.key == "prompt_level_strict"
+    values = {m.key: m.value for m in subject.metrics}
+    assert values["empty_responses"] == 4
+    episodes = _metrics("instruct", "research_brief", {"episodes": 0, "episodes_not_run": 1})
+    assert episodes == {"episodes_not_run": 1}
+
+
+def test_blocks_without_counts_gain_no_count_metric():
+    assert "turns_not_run" not in _metrics("code", "tool_call", _toolcall_block(5, 100.0))
+    assert "empty_responses" not in _metrics("instruct", "verifiable", {"prompts_scored": 2})

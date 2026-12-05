@@ -977,6 +977,7 @@ def test_every_documented_gate_passes_the_early_check():
         "agentic": "agentic_mode",
         "burst": "burst_mode",
         "code": "code_mode",
+        "instruct": "instruct",
         "language": "language",
         "standard": None,
     }
@@ -1090,6 +1091,45 @@ def test_truncation_gate_decides_the_exit_code(capsys):
     assert _gate_exit_code(args, "code", payload) == 0
 
 
+@pytest.mark.parametrize(
+    ("bench_type", "results_key", "block"),
+    [
+        ("code", "code_results", {"turns_scored": 5, "turns_not_run": 3}),
+        ("code", "code_results", {"episodes": 0, "episodes_not_run": 1}),
+        ("instruct", "instruct_results", {"episodes": 1, "episodes_not_run": 1}),
+    ],
+)
+def test_not_run_gate_decides_the_exit_code(bench_type, results_key, block, capsys):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    payload = {results_key: {"block": block}}
+    for selected in ("not_run", "all"):
+        args = argparse.Namespace(export=None, fail_on_gate=selected)
+        assert _gate_exit_code(args, bench_type, payload) == 2
+    assert "gate not_run" in capsys.readouterr().err
+    assert _gate_exit_code(argparse.Namespace(export=None), bench_type, payload) == 0
+    played = {results_key: {"block": {k: 0 for k in block}}}
+    args = argparse.Namespace(export=None, fail_on_gate="not_run")
+    assert _gate_exit_code(args, bench_type, played) == 0
+
+
+def test_instruct_gate_names_are_accepted_and_a_typo_is_refused(capsys):
+    rc, mocks = _main_with_runners_patched(["bench", "--instruct", "--fail-on-gate", "not_run"])
+    assert rc == 0 and mocks["_run_instruct_bench"].called
+    rc, mocks = _main_with_runners_patched(["bench", "--instruct", "--fail-on-gate", "notrun"])
+    assert rc == 2 and not mocks["_run_instruct_bench"].called
+    assert "no such gate for instruct: notrun" in capsys.readouterr().err
+
+
+def test_percentages_of_nothing_scored_print_as_not_available():
+    from asiai.cli import _pct_text
+
+    assert _pct_text(None) == "n/a"
+    assert _pct_text(0.0) == "0.0%" and _pct_text(87.5) == "87.5%"
+
+
 def test_request_errors_gate_decides_the_exit_code(capsys):
     import argparse
 
@@ -1106,3 +1146,47 @@ def test_request_errors_gate_decides_the_exit_code(capsys):
     block["count_request_errors"] = 0
     args = argparse.Namespace(export=None, fail_on_gate="request_errors")
     assert _gate_exit_code(args, "code", payload) == 0
+
+
+def test_recovery_with_every_episode_excluded_prints_no_none_percent(capsys):
+    from asiai.benchmark.code_eval import _summarize_recovery
+
+    result = {"model": "m", "code_results": {"recovery": _summarize_recovery([], 2)}}
+    engine = _make_mock_engine("llamacpp")
+    engine.api_key = None
+    with (
+        patch("asiai.cli._discover_engines", return_value=[engine]),
+        patch("asiai.benchmark.code_eval.run_code_eval", return_value=result),
+        patch("asiai.cli._persist_mode_run"),
+        patch("asiai.cli._card_mode_result"),
+    ):
+        rc = main(["bench", "--code", "--model", "m", "--fail-on-gate", "not_run"])
+    captured = capsys.readouterr()
+    assert "recovered=n/a" in captured.out and "None%" not in captured.out
+    assert "2 episodes not run" in captured.out
+    assert rc == 2 and "gate not_run" in captured.err
+
+
+def test_instruct_with_every_episode_excluded_prints_no_none_percent(capsys):
+    block = {
+        "episodes": 0,
+        "episodes_not_run": 1,
+        "sections_total": 3,
+        "pct_primary_delivered": None,
+        "pct_only_secondary": None,
+        "pct_did_secondary": None,
+        "mean_sections_present": None,
+    }
+    result = {"model": "m", "instruct_results": {"research_brief": block}}
+    engine = _make_mock_engine("llamacpp")
+    engine.api_key = None
+    with (
+        patch("asiai.cli._discover_engines", return_value=[engine]),
+        patch("asiai.benchmark.instruct_eval.run_instruct_eval", return_value=result),
+        patch("asiai.cli._persist_mode_run"),
+        patch("asiai.cli._card_mode_result"),
+    ):
+        rc = main(["bench", "--instruct", "--model", "m"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "delivered=n/a" in out and "None" not in out
