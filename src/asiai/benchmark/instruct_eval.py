@@ -85,6 +85,7 @@ def _run_verifiable(
                     "id": spec["id"],
                     "repeat": rep,
                     "error": res.error,
+                    "empty": scored["empty"],
                     "prompt_strict": scored["prompt_strict"] and res.error is None,
                     "prompt_loose": scored["prompt_loose"] and res.error is None,
                     "instructions": scored["instructions"],
@@ -100,6 +101,7 @@ def _run_verifiable(
     return {
         "prompts_scored": len(per_prompt),
         "instructions_scored": len(all_ins),
+        "empty_responses": sum(1 for p in per_prompt if p["empty"] and p["error"] is None),
         "prompt_level_strict": _pct([p["prompt_strict"] for p in per_prompt]),
         "prompt_level_loose": _pct([p["prompt_loose"] for p in per_prompt]),
         "instruction_level_strict": _pct([i["strict"] for i in all_ins]),

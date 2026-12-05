@@ -198,26 +198,33 @@ def verify(vtype: str, response: str, args: dict[str, Any], *, loose: bool = Fal
         raise KeyError(f"unknown instruction type: {vtype}")
     if not loose:
         return fn(response, args)
-    return any(fn(v, args) for v in _loose_variants(response))
+    # An emptied variant would satisfy every "must not contain" check.
+    return any(fn(v, args) for v in _loose_variants(response) if v.strip())
 
 
 def evaluate_prompt(response: str, instructions: list[dict[str, Any]]) -> dict[str, Any]:
     """Score one prompt's response against its list of ``{type, args}`` checks.
 
     Returns per-instruction strict/loose results plus the prompt-level booleans
-    (all instructions obeyed) for both modes.
+    (all instructions obeyed) for both modes. An empty or whitespace-only
+    response is no answer: it fails every instruction, including the ones an
+    empty string would satisfy vacuously (forbidden words, no commas, case).
     """
+    empty = not response.strip()
     per: list[dict[str, Any]] = []
     for ins in instructions:
         vtype, args = ins["type"], ins.get("args", {})
+        if vtype not in REGISTRY:
+            raise KeyError(f"unknown instruction type: {vtype}")
         per.append(
             {
                 "type": vtype,
-                "strict": verify(vtype, response, args, loose=False),
-                "loose": verify(vtype, response, args, loose=True),
+                "strict": not empty and verify(vtype, response, args, loose=False),
+                "loose": not empty and verify(vtype, response, args, loose=True),
             }
         )
     return {
+        "empty": empty,
         "instructions": per,
         "prompt_strict": all(p["strict"] for p in per) if per else False,
         "prompt_loose": all(p["loose"] for p in per) if per else False,

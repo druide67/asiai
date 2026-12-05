@@ -80,6 +80,50 @@ class TestVerifiableFamily:
         assert choose["prompt_strict"] is True  # "Yes" ∈ {Yes, No}
 
 
+def _run_verifiable_with(chat):
+    with (
+        patch("asiai.benchmark.instruct_eval.chat", side_effect=chat),
+        patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+    ):
+        return run_instruct_eval("u", "e", "m", scenarios=["verifiable"])
+
+
+class TestEmptyAnswers:
+    def test_empty_answer_fails_negative_instructions_and_is_counted(self):
+        def chat(base_url, model, messages, **kw):
+            return ChatResult(text="  \n", finish_reason="length")
+
+        out = _run_verifiable_with(chat)
+        vf = out["instruct_results"]["verifiable"]
+        assert vf["empty_responses"] == len(VERIFIABLE_PROMPTS)
+        assert vf["instruction_level_strict"] == 0.0
+        assert vf["instruction_level_loose"] == 0.0
+        assert vf["prompt_level_loose"] == 0.0
+        low = next(p for p in vf["per_prompt"] if p["id"] == "lowercase")
+        assert low["empty"] is True and low["prompt_strict"] is False
+
+    def test_answered_run_counts_no_empty_response(self):
+        def chat(base_url, model, messages, **kw):
+            return ChatResult(text="a plain lowercase answer", finish_reason="stop")
+
+        vf = _run_verifiable_with(chat)["instruct_results"]["verifiable"]
+        assert vf["empty_responses"] == 0
+        assert vf["instruction_level_strict"] > 0
+
+    def test_failed_request_is_not_counted_as_an_empty_answer(self):
+        def chat(base_url, model, messages, **kw):
+            return ChatResult(error="HTTP 500")
+
+        vf = _run_verifiable_with(chat)["instruct_results"]["verifiable"]
+        assert vf["empty_responses"] == 0
+        assert vf["instruction_level_strict"] == 0.0
+
+
+def test_dataset_version_marks_the_scoring_change():
+    out = _run_verifiable_with(lambda *a, **kw: ChatResult(text="ok", finish_reason="stop"))
+    assert out["dataset_version"] == "instruct-v2"
+
+
 # --- agentic family (research-brief) ------------------------------------------
 
 
