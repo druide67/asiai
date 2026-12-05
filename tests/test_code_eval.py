@@ -705,6 +705,27 @@ def test_default_budget_is_unchanged_and_recorded():
         assert budgets == {declared.get(user, 1024)}, user
 
 
+def test_exported_budget_is_the_one_extra_body_sends():
+    """``extra_body`` wins in the payload, so it wins in the export too."""
+    sent: list[dict] = []
+
+    def capture(req, timeout, result):
+        sent.append(json.loads(req.data))
+        return result
+
+    with patch("asiai.benchmark.code_eval._chat_stream", side_effect=capture):
+        chat("http://x", "m", [], max_tokens=1024, extra_body={"max_tokens": 300})
+    assert sent[0]["max_tokens"] == 300
+    out, _ = _run_all_deterministic(max_tokens=8192, extra_body={"max_tokens": 300})
+    assert out["max_tokens_default"] == 300
+
+
+def test_extra_body_without_max_tokens_leaves_the_exported_budget_alone():
+    out, _ = _run_all_deterministic(max_tokens=8192, extra_body={"seed": 1})
+    assert out["max_tokens_default"] == 8192
+    assert code_eval.sent_max_tokens(None, None) is None
+
+
 def test_max_tokens_replaces_the_generic_budget_only():
     out, seen = _run_all_deterministic(max_tokens=8192)
     assert out["max_tokens_default"] == 8192

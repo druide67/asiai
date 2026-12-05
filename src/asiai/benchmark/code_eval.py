@@ -207,6 +207,14 @@ def resolve_max_tokens(max_tokens: int | None) -> int:
     return max_tokens
 
 
+def sent_max_tokens(budget: int | None, extra_body: dict[str, Any] | None) -> Any:
+    """The generic budget requests carry: ``chat`` lets a ``max_tokens`` key of
+    ``extra_body`` replace ``budget``."""
+    if extra_body and "max_tokens" in extra_body:
+        return extra_body["max_tokens"]
+    return budget
+
+
 def chat(
     base_url: str,
     model: str,
@@ -945,8 +953,8 @@ def run_code_eval(
     request to the target; it is never persisted in the result dict.
     ``max_tokens`` replaces the generic per-turn output budget of the tool-call
     and recovery suites; a turn that declares its own budget, the thinking
-    probes and the coding suites keep theirs. The effective value is recorded
-    as ``max_tokens_default``.
+    probes and the coding suites keep theirs. The budget sent is recorded as
+    ``max_tokens_default``: a ``max_tokens`` key of ``extra_body`` wins.
     """
     budget = resolve_max_tokens(max_tokens)
     started = int(time.time())
@@ -1038,7 +1046,7 @@ def run_code_eval(
         "suites": requested,
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
-        "max_tokens_default": budget,
+        "max_tokens_default": sent_max_tokens(budget, extra_body),
         "code_results": code_results,
     }
     out.update(
@@ -1062,4 +1070,5 @@ __all__ = [
     "chat",
     "history_replayable",
     "run_code_eval",
+    "sent_max_tokens",
 ]

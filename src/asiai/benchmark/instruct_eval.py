@@ -25,7 +25,13 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import ChatResult, chat, history_replayable, resolve_max_tokens
+from asiai.benchmark.code_eval import (
+    ChatResult,
+    chat,
+    history_replayable,
+    resolve_max_tokens,
+    sent_max_tokens,
+)
 from asiai.benchmark.code_fidelity import score_constraint, score_honesty, score_scope
 from asiai.benchmark.code_fidelity_scenarios import CODE_FIDELITY_SCENARIOS
 from asiai.benchmark.instruct_eval_scenarios import (
@@ -595,7 +601,8 @@ def run_instruct_eval(
     after the tool sequence. ``research-brief-deep`` adds topics (deeper context) and
     an elaborate secondary step, to probe depth-dependent deliverable-dropping.
     ``max_tokens`` replaces every scenario's built-in per-turn output budget; it
-    is recorded as ``max_tokens_default`` (``None`` = built-in budgets).
+    the budget sent is recorded as ``max_tokens_default`` (``None`` = built-in
+    budgets; a ``max_tokens`` key of ``extra_body`` wins).
     ``keep_text`` also stores the judged text of every prompt and episode; without
     it the result holds lengths and verdicts only, no model text.
     """
@@ -667,7 +674,7 @@ def run_instruct_eval(
         "scenarios": requested,
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
-        "max_tokens_default": budget.get("max_tokens"),
+        "max_tokens_default": sent_max_tokens(budget.get("max_tokens"), extra_body),
         "keep_text": bool(keep_text),
         "instruct_results": results,
     }

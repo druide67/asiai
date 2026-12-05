@@ -391,6 +391,13 @@ def test_max_tokens_replaces_every_scenario_budget():
     assert out["max_tokens_default"] == 6000
 
 
+def test_exported_budget_is_the_one_extra_body_sends():
+    out, _ = _instruct_budgets(extra_body={"max_tokens": 300})
+    assert out["max_tokens_default"] == 300
+    out, _ = _instruct_budgets(max_tokens=6000, extra_body={"seed": 1})
+    assert out["max_tokens_default"] == 6000
+
+
 # --- evidence of what was judged ----------------------------------------------
 
 _EVIDENCE_KEYS = {"completion_tokens", "finish_reason", "response_chars", "reasoning_chars"}

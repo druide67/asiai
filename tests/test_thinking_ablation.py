@@ -171,6 +171,10 @@ class TestOutputBudget:
         assert budgets == {1024}
         assert out["max_tokens_default"] == 1024
 
+    def test_exported_budget_is_the_one_extra_body_sends(self):
+        out, _ = self._run(max_tokens=4096, extra_body={"max_tokens": 300})
+        assert out["max_tokens_default"] == 300
+
     def test_max_tokens_replaces_the_budget(self):
         out, budgets = self._run(max_tokens=4096)
         assert budgets == {4096}

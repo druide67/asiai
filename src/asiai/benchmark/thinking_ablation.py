@@ -30,6 +30,7 @@ from asiai.benchmark.code_eval import (
     chat,
     history_replayable,
     resolve_max_tokens,
+    sent_max_tokens,
 )
 from asiai.benchmark.code_eval_scenarios import (
     ABLATION_TOOLCALL_TURNS,
@@ -229,7 +230,7 @@ def run_thinking_ablation(
         "started_at": started,
         "finished_at": int(time.time()),
         "load": "tool-call-stress",
-        "max_tokens_default": budget,
+        "max_tokens_default": sent_max_tokens(budget, extra_body),
         "cells": cells,
     }
     out.update(
