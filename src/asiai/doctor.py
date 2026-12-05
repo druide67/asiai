@@ -16,7 +16,14 @@ from dataclasses import dataclass
 
 from asiai.collectors.system import collect_machine_info, collect_memory, collect_thermal
 from asiai.engines.config import load_config
-from asiai.engines.detect import _lmstudio_version_from_app, http_get_json
+from asiai.engines.detect import (
+    _lmstudio_version_from_app,
+    _mlx_serve_version,
+    _owned_by_mlx_serve,
+    _owned_by_splash,
+    _splash_version,
+    http_get_json,
+)
 from asiai.storage.db import DEFAULT_DB_PATH
 from asiai.versions.collectors import _brew_formula_version, _pip_version
 
@@ -528,6 +535,66 @@ def _check_exo() -> CheckResult:
     return CheckResult("engine", "Exo", "ok", "running — no models loaded")
 
 
+def _check_owned_engine(
+    display: str,
+    config_name: str,
+    binary: str,
+    default_url: str,
+    owns,
+    read_version,
+    install_fix: str,
+    run_fix: str,
+) -> CheckResult:
+    """Check an engine that shares its routes with others: only a server whose
+    model list names it (``owns``) counts as running."""
+    installed = _which(binary) is not None
+    data = None
+    reachable_url = ""
+    for url in _get_engine_urls(config_name, default_url):
+        candidate, _ = http_get_json(f"{url}/v1/models")
+        if owns(candidate):
+            data, reachable_url = candidate, url
+            break
+
+    if data is None:
+        if not installed:
+            return CheckResult("engine", display, "fail", "not installed", fix=install_fix)
+        return CheckResult("engine", display, "warn", "installed but not running", fix=run_fix)
+
+    version = read_version(reachable_url)
+    prefix = f"v{version} — " if version else ""
+    names = ", ".join(str(m.get("id", "?")) for m in data["data"] if isinstance(m, dict))
+    return CheckResult("engine", display, "ok", f"{prefix}{len(data['data'])} model(s): {names}")
+
+
+def _check_mlxserve() -> CheckResult:
+    """Check mlx-serve installation and reachability."""
+    return _check_owned_engine(
+        "mlx-serve",
+        "mlxserve",
+        "mlx-serve",
+        "http://localhost:11234",
+        _owned_by_mlx_serve,
+        lambda url: _mlx_serve_version(url, {}),
+        "brew tap ddalcu/mlx-serve https://github.com/ddalcu/mlx-serve && brew install mlx-serve",
+        "mlx-serve serve",
+    )
+
+
+def _check_splash() -> CheckResult:
+    """Check Splash installation and reachability."""
+    return _check_owned_engine(
+        "Splash",
+        "splash",
+        "splash",
+        "http://localhost:8000",
+        _owned_by_splash,
+        _splash_version,
+        "brew install incoai/tap/splash",
+        "splash serve --model <model>",
+    )
+
+
 def _check_db(db_path: str = DEFAULT_DB_PATH) -> CheckResult:
     """Check database existence, integrity, and freshness."""
     if not os.path.exists(db_path):
@@ -799,6 +866,8 @@ def run_checks(db_path: str = DEFAULT_DB_PATH) -> list[CheckResult]:
     checks.append(_check_vllm_mlx())
     checks.append(_check_omlx())
     checks.append(_check_exo())
+    checks.append(_check_mlxserve())
+    checks.append(_check_splash())
     checks.append(_check_versions())
 
     # Database checks

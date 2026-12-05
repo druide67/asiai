@@ -10,6 +10,8 @@ const COLORS = {
     green: '#22c55e',
     yellow: '#eab308',
     red: '#ef4444',
+    orange: '#f97316',
+    teal: '#14b8a6',
 };
 
 const ENGINE_COLORS = {
@@ -20,6 +22,8 @@ const ENGINE_COLORS = {
     vllm_mlx: COLORS.pink,
     exo: COLORS.green,
     koboldcpp: COLORS.yellow,
+    mlxserve: COLORS.orange,
+    splash: COLORS.teal,
 };
 
 function isLightTheme() {

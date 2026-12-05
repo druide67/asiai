@@ -63,21 +63,24 @@ class OpenAICompatEngine(InferenceEngine):
 
     def list_running(self) -> list[ModelInfo]:
         data, _ = http_get_json(f"{self.base_url}/v1/models", **self._http_kwargs())
-        if data is None:
+        entries = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
             return []
         models = []
-        for m in data.get("data", []):
+        for m in entries:
+            if not isinstance(m, dict):
+                continue
             # llama.cpp's /v1/models exposes the real model size under meta.size; prefer it
             # over the per-process footprint estimate below (identical across co-loaded models
             # and wrong). Absent (LM Studio / mlx-lm) -> 0 -> the estimate fills in.
-            meta = m.get("meta") or {}
+            meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
             try:
                 size = int(meta.get("size") or 0)
             except (TypeError, ValueError):
                 size = 0  # tolerate a non-numeric meta.size rather than abort the listing
             models.append(
                 ModelInfo(
-                    name=self._display_name(m.get("id", "unknown")),
+                    name=self._display_name(str(m.get("id") or "unknown")),
                     format=self._model_format,
                     size_vram=size,
                 )

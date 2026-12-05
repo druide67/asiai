@@ -80,7 +80,8 @@ DEFAULT_URLS = [
     "http://localhost:11434",  # Ollama default
     "http://localhost:1234",  # LM Studio default
     "http://localhost:8080",  # mlx-lm / llama.cpp default
-    "http://localhost:8000",  # oMLX / vllm-mlx default
+    "http://localhost:8000",  # oMLX / vllm-mlx / Splash default
+    "http://localhost:11234",  # mlx-serve default
     "http://localhost:52415",  # Exo default
 ]
 
@@ -216,20 +217,22 @@ def extract_port(base_url: str) -> int:
     return 0
 
 
+def _model_entries(models: object) -> list[dict]:
+    """The model objects of a /v1/models payload; empty for any other shape."""
+    entries = models.get("data") if isinstance(models, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [e for e in entries if isinstance(e, dict)]
+
+
 def _owned_by_mlx_serve(models: dict | None) -> bool:
     """True when a /v1/models payload carries an ``owned_by: "mlx-serve"`` entry."""
-    if not isinstance(models, dict):
-        return False
-    entries = models.get("data") or []
-    return any(isinstance(e, dict) and e.get("owned_by") == "mlx-serve" for e in entries)
+    return any(e.get("owned_by") == "mlx-serve" for e in _model_entries(models))
 
 
 def _owned_by_splash(models: dict | None) -> bool:
     """True when a /v1/models payload carries an ``owned_by: "splash"`` entry."""
-    if not isinstance(models, dict):
-        return False
-    entries = models.get("data") or []
-    return any(isinstance(e, dict) and e.get("owned_by") == "splash" for e in entries)
+    return any(e.get("owned_by") == "splash" for e in _model_entries(models))
 
 
 def _splash_version(base_url: str) -> str:
@@ -330,7 +333,7 @@ def detect_engine_type(
 
         # 2c. oMLX: check owned_by field first (most reliable), then /admin
         if isinstance(data, dict):
-            for model_entry in data.get("data", []):
+            for model_entry in _model_entries(data):
                 if isinstance(model_entry, dict) and model_entry.get("owned_by") == "omlx":
                     # Try to get version from /admin/info
                     admin_data, _ = http_get_json(f"{base_url}/admin/info", **_kw)
@@ -356,7 +359,7 @@ def detect_engine_type(
 
         # 2d. Rapid-MLX — owned_by="rapid-mlx" in /v1/models entries.
         if isinstance(data, dict):
-            for model_entry in data.get("data", []):
+            for model_entry in _model_entries(data):
                 if isinstance(model_entry, dict) and model_entry.get("owned_by") == "rapid-mlx":
                     ver = ""
                     try:
@@ -375,7 +378,7 @@ def detect_engine_type(
 
         # 2e. MTPLX — owned_by="mtplx" in /v1/models entries.
         if isinstance(data, dict):
-            for model_entry in data.get("data", []):
+            for model_entry in _model_entries(data):
                 if isinstance(model_entry, dict) and model_entry.get("owned_by") == "mtplx":
                     ver = ""
                     try:
@@ -397,7 +400,7 @@ def detect_engine_type(
         # 2f. vMLX / vllm-mlx — both expose /version, discriminate by name/owned_by.
         # Check /v1/models owned_by first (most reliable signal).
         if isinstance(data, dict):
-            for model_entry in data.get("data", []):
+            for model_entry in _model_entries(data):
                 if isinstance(model_entry, dict):
                     if model_entry.get("owned_by") == "vmlx":
                         ver_resp, _ = http_get_json(f"{base_url}/version", **_kw)
