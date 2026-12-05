@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.35.0](https://github.com/druide67/asiai/compare/v1.34.0...v1.35.0) — 2026-12-06
+
 ### Upgrade notes
 
 - **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
