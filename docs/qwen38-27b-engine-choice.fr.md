@@ -147,7 +147,7 @@ d'API** — envoyé comme paramètre de requête ordinaire, il est ignoré en si
    agent — mais n'ont jamais été des démarrages à froid, et les moteurs sans banque
    persistante ne pouvaient pas bénéficier du même effet entre les runs. Le protocole
    de banc purge désormais la banque par cellule et refuse les phases rejouées
-   (agentic-v5).
+   (depuis agentic-v5).
 
 Deux moteurs à MTP natif, vmlx et vllm-mlx, n'ont pas pu être mesurés à temps.
 

@@ -62,7 +62,9 @@ def test_no_doc_or_module_presents_a_stale_agentic_schema_as_current():
         for line in path.read_text(errors="ignore").splitlines():
             for m in re.finditer(r"agentic-v(\d+)", line):
                 if int(m.group(1)) < live and not re.search(
-                    r"legacy|since|older|before|from schema.*to|→|->|v\d+\s*(→|->)", line, re.I
+                    r"legacy|since|depuis|older|before|from schema.*to|→|->|v\d+\s*(→|->)",
+                    line,
+                    re.I,
                 ):
                     offenders.append(f"{path.relative_to(src.parent.parent)}: {line.strip()[:90]}")
     assert not offenders, offenders
