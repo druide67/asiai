@@ -155,7 +155,8 @@ tokenizers (~5.3 chars/token on English prose).
 
 ### Quality gates
 
-Three gates run alongside the bench and surface in `result["quality_gates"]`:
+Gates run alongside the bench and surface in `result["quality_gates"]`. A gate
+that cannot be judged in a run is absent from it, never reported as passed.
 
 - **`early_stop`** — flags phases where `completion_tokens` drops below
   50% of the requested `max_tokens` on two or more runs. Catches engine
@@ -170,10 +171,37 @@ Three gates run alongside the bench and surface in `result["quality_gates"]`:
 - **`duplicate_processes`** — a single `ps` snapshot before the bench
   rejects runs where two instances of the same engine are bound, since
   one will compete with the bench for GPU and confuse process attribution.
+- **`other_engines_resident`** — another inference engine is resident on the
+  machine at bench start. The process listening on the measured port is never
+  counted.
+- **`output_validity`** — share of runs whose output passes the deterministic
+  output checks, against the minimum the run declares.
+- **`session_replay`** — a phase that claims a fresh turn was served as an exact
+  replay of an earlier request (`cached_tokens` covers the whole prompt).
+- **`bank_preload`** — the first cold run reported reused tokens, so it was not
+  a cold start.
+- **`thermal`** — the machine throttled during a run. Emitted only when the
+  thermal state could be read.
+- **`thinking`** — the reasoning regime is not comparable: reasoning was
+  streamed although it was asked off or not asked for, or the engine cannot
+  separate it from the answer (status `unseparated`, see
+  [Benchmark modes](bench-modes.md#thinking-gate-on-engines-that-do-not-separate-reasoning)).
+- **`sampling_not_applied`** — the temperature is positive, no seed is set, and
+  runs of one prompt returned identical outputs, or no two runs shared a prompt.
+- **`determinism`** — runs of one prompt at temperature 0 returned different
+  outputs. Not emitted when no pair of runs was compared.
 
-When a gate trips, the CLI prints a red warning under the verdict line
-and the JSON output keeps full per-sample detail so a leaderboard or
-regression tracker can refuse to publish the result.
+When a gate trips, the CLI prints a warning under the verdict line and the JSON
+output keeps full per-sample detail so a leaderboard or regression tracker can
+refuse to publish the result. The exit code stays 0 unless `--fail-on-gate` is
+set: bare, it enforces every gate the run emitted; with a comma-separated list
+(`--fail-on-gate output_validity,thinking`) only those. A failed enforced gate
+exits with code 2. A name the bench type cannot emit is refused before the run.
+
+The standard bench emits `thermal`, `memory_pressure`, `energy_provenance`,
+`energy_thermal`, `sampling_not_applied` and `determinism`. The code and
+instruct benches have their own gates, described in
+[Dev-Quality Benchmarks](dev-quality-benchmarks.md#gates-and-options).
 
 ### Reproducible cold starts (opt-in `aisctl` integration)
 

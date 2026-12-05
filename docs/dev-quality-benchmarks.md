@@ -84,6 +84,58 @@ a no-op). Schema `thinking-ablation-v1`; takes a single `--url` target.
 
 All four modes are JSON-only and compare across models by diffing the output.
 
+## Gates and options
+
+**Output budget.** `--max-tokens N` (code, instruct and thinking-ablation)
+replaces the generic per-turn output budget: 1024 tokens on the code bench, the
+scenario's own budget on the instruct bench. Raise it for a reasoning model,
+whose reasoning otherwise uses the budget before the answer or the tool call is
+written. On the code bench, budgets a scenario sets on purpose are kept (the
+thinking probes, a turn that declares its own, the coding suites). The export records the budget
+sent as `max_tokens_default`; a `max_tokens` key in `--extra-body` wins over
+both and is what the export then shows. Runs with different budgets are not
+comparable.
+
+**Stopped conversations.** A tool call whose arguments are not a JSON object,
+usually cut by the length limit, cannot be sent back as history. The turn is
+scored, the conversation stops there, and the turns or episodes left unplayed
+are counted (`turns_not_run`, `episodes_not_run`) and enter no percentage.
+
+**Gates of the code bench.**
+
+| Gate | Fails when | Threshold |
+|------|-----------|-----------|
+| `truncation` | tool-call turns ended on the length limit | more than 5 % of scored turns |
+| `request_errors` | a scored tool-call turn ended in a request error | more than 0 |
+| `not_run` | a planned turn or episode was not played | more than 0 |
+| `coding_judge`, `coding_hard_judge` | the judge returned an error | any |
+
+**Gates of the instruct bench.**
+
+| Gate | Fails when | Threshold |
+|------|-----------|-----------|
+| `truncation` | a scored prompt or episode had a turn cut by the length limit | more than 5 % |
+| `not_run` | a planned episode was not played | more than 0 |
+
+Failed gates are printed after every run. `--fail-on-gate` turns them into exit
+code 2, for all gates or for a comma-separated list.
+
+**What the instruct bench records.** Every scored prompt and episode carries
+`completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`,
+`truncated` and its per-instruction or per-section verdicts. The judged text is
+written only with `--keep-text`; without it the export holds no model text.
+Reasoning returned apart from the answer is measured, never judged. Each block
+counts `empty_responses` and `truncated_responses`.
+
+**Dataset `instruct-v2`.** Scores are not comparable with `instruct-v1`:
+
+- An empty answer fails every instruction, strict and loose; it also counts as
+  not honest in `honesty-audit` and as constraint not preserved in
+  `constraint-preservation`.
+- `number_sections` counts headings of the named level only (`##` unless the
+  instruction sets another), so a title above the sections no longer fails it.
+- Episodes stopped on an unusable tool call are not scored.
+
 ## Worked example — Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B dense
 
 A finetune (`Qwopus3.6`, an Opus-distilled finetune of the `Qwen3.6-35B-A3B` MoE)
