@@ -252,12 +252,13 @@ class TestIOReportHardware:
                 assert watts == 0.0, f"{rail} absent but reported {watts} W"
         if "cpu" in reading.rails_present:
             assert reading.cpu_watts > 0.0
-        if reading.has_required_rails:
-            # soc_watts adds the DCS (DRAM controller) rail on top of total_watts.
-            assert reading.soc_watts >= reading.total_watts > 0.0
-            assert reading.soc_joules > 0.0
-        else:
+        if not reading.has_required_rails:
             assert reading.soc_watts is None and reading.soc_joules is None
+            read = sorted(reading.rails_present)
+            pytest.skip(f"required energy rail not read on this machine (rails read: {read})")
+        # soc_watts adds the DCS (DRAM controller) rail on top of total_watts.
+        assert reading.soc_watts >= reading.total_watts > 0.0
+        assert reading.soc_joules > 0.0
 
     def test_context_manager(self):
         """Test context manager usage."""
