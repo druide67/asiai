@@ -79,11 +79,13 @@ v1.6.0부터 asiai는 Ollama에 대해 **두 가지 TTFT 값**을 측정하고, 
 
 실행 중 평균 GPU 전력. Apple IOReport Energy Model 프레임워크로 측정(sudo 불필요). 엔진당 1회 측정 — 세션 전체 평균이 아닙니다.
 
-### tok/s/W — 에너지 효율
+### tok/s/W — GPU 레일만의 효율
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts`는 GPU 레일만의 값이며 머신 전체의 전력이 아닙니다. CPU, 메모리, 메모리 컨트롤러의 전력은 제외되므로 이 수치는 효율을 과대평가하며 엔진 순위를 매기는 데 쓸 수 없습니다. 효율의 대표 지표는 SoC 전력 기준 토큰당 에너지입니다.
 
 ### Variance — 풀드 표준편차
 

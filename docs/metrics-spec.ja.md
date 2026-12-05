@@ -88,6 +88,8 @@ tok_per_sec_per_watt = tok_per_sec / power_watts
 
 補正済みtok/s（M1）とエンジンごとの電力（M6）を使用。
 
+agenticおよびburstのエクスポートは、同じGPUレール基準の値を `tok_s_per_gpu_watt` として持ちます。旧名称の `tok_s_per_watt` は同じ値を持つ非推奨のエイリアスで、既存の読み取り側が動作し続けるように残されています。`tok_s_per_gpu_watt` を読んでください。
+
 ### M8. `std_dev_tok_s` — 分散（プールド）
 
 **定義**: プールドプロンプト内標準偏差 — プロンプト間の分散を混在させずに、実行間のノイズを捕捉します。

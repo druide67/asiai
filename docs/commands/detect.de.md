@@ -47,7 +47,8 @@ Scannt Standardports plus einen erweiterten Bereich:
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm oder llama.cpp |
-| 8000-8009 | oMLX oder vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx oder Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Schicht 3: Prozesserkennung (Fallback)

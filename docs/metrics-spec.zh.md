@@ -87,6 +87,8 @@ tok_per_sec_per_watt = tok_per_sec / power_watts
 
 使用修正后的 tok/s（M1）和按引擎功耗（M6）。
 
+agentic 和 burst 导出以 `tok_s_per_gpu_watt` 字段携带同一个基于 GPU 供电轨的数值。旧名称 `tok_s_per_watt` 是已弃用的别名，数值相同，保留它是为了让现有的读取方继续工作；请读取 `tok_s_per_gpu_watt`。
+
 ### M8. `std_dev_tok_s` — 方差（Pooled）
 
 **定义**：Pooled 提示词内标准差——捕获运行间噪声**不**混入提示词间方差。

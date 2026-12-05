@@ -149,10 +149,12 @@ La scheda è un'immagine 1200x630 a tema scuro con:
 - Banner specifiche: quantizzazione, RAM, core GPU, dimensione contesto
 - Grafico a barre stile terminale dei tok/s per motore
 - Evidenziazione del vincitore con delta (es. "2.4x")
-- Chip di metriche: tok/s, TTFT, stabilità, VRAM, potenza (W + tok/s/W), versione motore
+- Chip di metriche per motore: TTFT, p90 tok/s, VRAM, potenza (watt con il rail indicato, `SoC` o `GPU`, e J/tok sulla potenza del SoC), stabilità
 - Branding asiai
 
 L'SVG è salvato in `~/.local/share/asiai/cards/`. Con `--share`, viene anche scaricato un PNG dall'API.
+
+Lo strumento MCP `run_benchmark` con `card: true` disegna una card diversa. Il suo chip di potenza riporta tok/s/W sul rail indicato, e il chip di efficienza è evidenziato per il motore migliore solo quando entrambi sono stati misurati sulla potenza del SoC.
 
 ## Condivisione comunitaria
 

@@ -47,7 +47,8 @@ Escanea puertos por defecto más un rango extendido:
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm o llama.cpp |
-| 8000-8009 | oMLX o vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx o Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Capa 3: Detección de procesos (respaldo)

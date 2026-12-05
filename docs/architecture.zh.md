@@ -14,7 +14,7 @@ description: asiai 如何检测引擎、通过 IOReport 采集 GPU 指标并存�
 
 | 层 | 文件 | 职责 |
 |---|------|------|
-| **引擎** | `src/asiai/engines/` | ABC `InferenceEngine` + 7 个适配器（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、Exo）。`OpenAICompatEngine` 是 OpenAI 兼容引擎的基类。 |
+| **引擎** | `src/asiai/engines/` | ABC `InferenceEngine` + 每个受支持的引擎一个适配器。`OpenAICompatEngine` 是 OpenAI 兼容引擎的基类。 |
 | **采集器** | `src/asiai/collectors/` | 系统指标：`gpu.py`（ioreg）、`system.py`（CPU、内存、温控）、`processes.py`（通过 lsof 检测推理活动）。 |
 | **基准测试** | `src/asiai/benchmark/` | `runner.py`（预热 + N 次运行、中位数、标准差、CI95）、`prompts.py`（测试提示词）、`card.py`（SVG 卡片生成）。 |
 | **存储** | `src/asiai/storage/` | `db.py`（SQLite WAL，所有 CRUD）、`schema.py`（表 + 迁移）。 |
@@ -65,6 +65,6 @@ AI Agent → stdio/SSE/HTTP → FastMCP → 工具调用
 
 1. **核心零依赖** — CLI、采集器、引擎、存储仅使用 Python 标准库。可选扩展（`[web]`、`[tui]`、`[mcp]`）按需添加依赖。
 2. **共享数据层** — 同一个 SQLite 数据库服务于 CLI、Web、MCP 和 Prometheus。无独立数据存储。
-3. **适配器模式** — 全部 7 个引擎实现 `InferenceEngine` ABC。添加新引擎 = 1 个文件 + 在 `detect.py` 中注册。
+3. **适配器模式** — 每个引擎适配器都实现 `InferenceEngine` ABC。添加新引擎 = 1 个文件 + 在 `detect.py` 中注册。
 4. **延迟导入** — 每个 CLI 命令在本地导入其依赖，保持启动速度快。
 5. **macOS 原生** — `ioreg` 用于 GPU、`launchd` 用于守护进程、`lsof` 用于推理活动。无 Linux 抽象层。

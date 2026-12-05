@@ -4,7 +4,7 @@ description: "asiai に関するよくある質問：対応エンジン、Apple 
 type: faq
 faq:
   - q: "asiai とは何ですか？"
-    a: "asiai はApple Silicon MacでLLM推論エンジンのベンチマークと監視を行うオープンソースCLIツールです。7つのエンジン（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、Exo）をサポートし、tok/s、TTFT、消費電力、VRAM使用量を測定します。"
+    a: "asiai はApple Silicon MacでLLM推論エンジンのベンチマークと監視を行うオープンソースCLIツールです。12のエンジン（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、vMLX、Rapid-MLX、MTPLX、mlx-serve、Splash、Exo）をサポートし、tok/s、TTFT、消費電力、VRAM使用量を測定します。"
   - q: "Apple Siliconで最速のLLMエンジンは？"
     a: "M4 Pro 64GBでQwen3-Coder-30Bを使用したベンチマークでは、LM Studio（MLXバックエンド）が102 tok/sを達成し、Ollamaの70 tok/sと比較して46%高速です。ただし、Ollamaの方が最初のトークンまでのレイテンシは低いです。"
   - q: "asiai はIntel Macで動作しますか？"
@@ -35,7 +35,7 @@ faq:
 
 **asiai とは何ですか？**
 
-asiai はApple Silicon MacでLLM推論エンジンのベンチマークと監視を行うオープンソースCLIツールです。7つのエンジン（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、Exo）をサポートし、tok/s、TTFT、消費電力、VRAM使用量をゼロ依存関係で測定します。
+asiai はApple Silicon MacでLLM推論エンジンのベンチマークと監視を行うオープンソースCLIツールです。12のエンジン（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、vMLX、Rapid-MLX、MTPLX、mlx-serve、Splash、Exo）をサポートし、tok/s、TTFT、消費電力、VRAM使用量をゼロ依存関係で測定します。
 
 **asiai はIntel MacやLinuxで動作しますか？**
 

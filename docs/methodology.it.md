@@ -79,11 +79,13 @@ Il delta di 24ms rappresenta l'overhead HTTP su localhost. Questo overhead è co
 
 Potenza media GPU durante l'esecuzione, misurata tramite il framework Apple IOReport Energy Model (senza necessità di sudo). Una misurazione per motore — nessuna media a livello di sessione.
 
-### tok/s/W — Efficienza energetica
+### tok/s/W — Efficienza sul solo rail GPU
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` è il solo rail GPU, non la potenza della macchina: la potenza di CPU, memoria e controller di memoria resta esclusa, quindi questo valore sovrastima l'efficienza e non serve a classificare i motori. Il dato di efficienza di riferimento è l'energia per token sulla potenza del SoC.
 
 ### Varianza — Deviazione standard combinata
 

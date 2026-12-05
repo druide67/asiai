@@ -149,10 +149,12 @@ La carte est une image de 1200x630 au thème sombre avec :
 - Bannière de spécifications : quantification, RAM, cœurs GPU, taille de contexte
 - Graphique en barres style terminal des tok/s par moteur
 - Mise en avant du gagnant avec delta (ex. « 2.4x »)
-- Pastilles de métriques : tok/s, TTFT, stabilité, VRAM, puissance (W + tok/s/W), version du moteur
+- Pastilles de métriques par moteur : TTFT, p90 tok/s, VRAM, puissance (watts avec le rail nommé, `SoC` ou `GPU`, et J/tok sur la puissance du SoC), stabilité
 - Branding asiai
 
 Le SVG est sauvegardé dans `~/.local/share/asiai/cards/`. Avec `--share`, un PNG est aussi téléchargé depuis l'API.
+
+L'outil MCP `run_benchmark` avec `card: true` dessine une carte différente. Sa pastille de puissance donne les tok/s/W sur le rail nommé, et la pastille d'efficacité n'est mise en avant pour le meilleur moteur que si les deux ont été mesurés sur la puissance du SoC.
 
 ## Partage communautaire
 

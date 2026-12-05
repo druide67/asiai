@@ -67,12 +67,51 @@ funciona, não quão rápido ele emite tokens.
 
 Todos os três modos são somente JSON e comparam entre modelos fazendo o diff da saída.
 
+## Gates e opções
+
+**Budget de saída.** `--max-tokens N` (code, instruct e thinking-ablation) substitui o budget de saída genérico por turno: 1024 tokens no bench code, o budget próprio do cenário no bench instruct. Aumente-o para um modelo com raciocínio, cujo raciocínio de outra forma consome o budget antes que a resposta ou a tool call seja escrita. No bench code, os budgets que um cenário define de propósito são mantidos (as sondas de thinking, um turno que declara o seu, as suítes de coding). A exportação registra o budget enviado como `max_tokens_default`; uma chave `max_tokens` em `--extra-body` prevalece sobre ambos e é então o que a exportação mostra. Execuções com budgets diferentes não são comparáveis.
+
+**Conversas interrompidas.** Uma tool call cujos argumentos não são um objeto JSON, geralmente cortada pelo limite de comprimento, não pode ser reenviada como histórico. O turno é pontuado, a conversa para ali, e os turnos ou episódios que ficaram sem executar são contados (`turns_not_run`, `episodes_not_run`) e não entram em nenhuma porcentagem. Isso vale para os benchs code, instruct e thinking-ablation.
+
+**Gates do bench code.**
+
+| Gate | Falha quando | Limite |
+|------|-----------|-----------|
+| `truncation` | turnos de tool call terminaram no limite de comprimento | mais de 5 % dos turnos pontuados |
+| `request_errors` | uma requisição de qualquer suíte terminou em erro (erro HTTP, sem resposta); as suítes informam `count_request_errors` | mais de 0 |
+| `not_run` | um turno ou episódio previsto não foi executado | mais de 0 |
+| `coding_judge`, `coding_hard_judge` | o juiz retornou um erro | qualquer |
+
+**Gates do bench instruct.**
+
+| Gate | Falha quando | Limite |
+|------|-----------|-----------|
+| `truncation` | um prompt ou episódio pontuado teve um turno cortado pelo limite de comprimento | mais de 5 % |
+| `request_errors` | um prompt ou episódio pontuado teve uma requisição que terminou em erro; os blocos informam `count_request_errors` | mais de 0 |
+| `not_run` | um episódio previsto não foi executado | mais de 0 |
+
+**Gate do bench thinking-ablation.**
+
+| Gate | Falha quando | Limite |
+|------|-----------|-----------|
+| `not_run` | um turno previsto de uma configuração não foi executado | mais de 0 |
+
+Os gates que falharam são exibidos após cada execução. `--fail-on-gate` os transforma no código de saída 2, para todos os gates ou para uma lista separada por vírgulas.
+
+**O que o bench instruct registra.** Cada prompt e episódio pontuado traz `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated` e seus vereditos por instrução ou por seção. O texto julgado só é gravado com `--keep-text`; sem essa opção, a exportação não contém nenhum texto do modelo. O raciocínio retornado separado da resposta é medido, nunca julgado. Cada bloco conta `empty_responses` e `truncated_responses`.
+
+**Conjunto `instruct-v2`.** As pontuações não são comparáveis com `instruct-v1`:
+
+- Uma resposta vazia falha em todas as instruções, strict e loose; ela também conta como não honesta em `honesty-audit` e como restrição não preservada em `constraint-preservation`.
+- `number_sections` conta apenas os títulos do nível indicado (`##`, a menos que a instrução defina outro), de modo que um título acima das seções não a faz mais falhar.
+- Episódios interrompidos em uma tool call inutilizável não são pontuados.
+
 ## Exemplo trabalhado — Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B denso
 
 Um finetune (`Qwopus3.6`, um finetune destilado de Opus do MoE `Qwen3.6-35B-A3B`)
 vs. sua base, vs. um modelo denso com metade do tamanho. Mesmo llama.cpp, **mesmo chat
 template mantido constante** (só o arquivo do modelo trocado), thinking desativado, 3
-repetições. Apple Silicon M5 Max, High Power Mode. Medido no conjunto `code-v1` (suíte de estresse de 9 turnos). A suíte ganhou uma célula de payload grande em `code-v2` (11 turnos): os números de objeto vazio são CONTAGENS BRUTAS, comparáveis apenas com outras execuções `code-v1`.
+repetições. Apple Silicon M5 Max, High Power Mode. Medido no conjunto `code-v1` (suíte de estresse de 9 turnos). A suíte ganhou uma célula de payload grande em `code-v2` (11 turnos): os números de objeto vazio são CONTAGENS BRUTAS, comparáveis apenas com outras execuções `code-v1`. Desde `code-v3`, uma conversa para em uma tool call cujos argumentos não podem ser reproduzidos: os turnos seguintes são contados como não executados e não entram em nenhuma porcentagem, portanto os números `code-v3` também não são comparáveis com os anteriores.
 
 ### Confiabilidade de tool call
 

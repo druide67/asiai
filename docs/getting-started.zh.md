@@ -64,7 +64,7 @@ Benchmark: qwen3.5
 | **tok/s** | 生成速度（token/秒），不含 prompt 处理时间 |
 | **TTFT** | 首 token 延迟——prompt 处理耗时 |
 | **Power** | GPU 功耗（瓦特）（`sudo powermetrics`） |
-| **tok/s/W** | 能效——每瓦每秒生成的 token 数 |
+| **tok/s/W** | 仅 GPU 供电轨的每瓦每秒 token 数（旧指标）；能效的主要指标是基于 SoC 功率的 J/token |
 | **Stability** | 运行间方差：稳定（<5%）、波动（<10%）、不稳定（>10%） |
 | **VRAM** | 内存占用——原生报告（Ollama、LM Studio）或通过 `ri_phys_footprint` 估算（所有引擎） |
 | **Thermal** | CPU 温控状态和速度限制百分比 |

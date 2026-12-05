@@ -79,11 +79,13 @@ tok_per_sec  = completion_tokens / generation_s
 
 执行期间的平均 GPU 功耗，通过 Apple IOReport Energy Model 框架测量（无需 sudo）。每引擎一次测量——非整个会话平均。
 
-### tok/s/W — 能效
+### tok/s/W — 仅基于 GPU 供电轨的效率
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` 仅为 GPU 供电轨的功率，而非整机功率：CPU、内存和内存控制器的功耗未计入，因此该数值高估了能效，不能用于引擎排名。能效的主要指标是基于 SoC 功率的每 token 能耗。
 
 ### 方差 — Pooled 标准差
 

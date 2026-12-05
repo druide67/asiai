@@ -14,7 +14,7 @@ asiaiのデータフロー — ハードウェアセンサーからターミナ�
 
 | レイヤー | ファイル | 役割 |
 |-------|-------|------|
-| **エンジン** | `src/asiai/engines/` | ABC `InferenceEngine` + 7つのアダプター（Ollama、LM Studio、mlx-lm、llama.cpp、oMLX、vllm-mlx、Exo）。OpenAI互換エンジン用の`OpenAICompatEngine`基底クラス。 |
+| **エンジン** | `src/asiai/engines/` | ABC `InferenceEngine` + 対応エンジンごとに1つのアダプター。OpenAI互換エンジン用の`OpenAICompatEngine`基底クラス。 |
 | **コレクター** | `src/asiai/collectors/` | システムメトリクス: `gpu.py`（ioreg）、`system.py`（CPU、メモリ、サーマル）、`processes.py`（lsofによる推論アクティビティ）。 |
 | **ベンチマーク** | `src/asiai/benchmark/` | `runner.py`（ウォームアップ + N回実行、中央値、標準偏差、CI95）、`prompts.py`（テストプロンプト）、`card.py`（SVGカード生成）。 |
 | **ストレージ** | `src/asiai/storage/` | `db.py`（SQLite WAL、全CRUD）、`schema.py`（テーブル + マイグレーション）。 |
@@ -65,6 +65,6 @@ AI agent → stdio/SSE/HTTP → FastMCP → tool call
 
 1. **コアの依存関係ゼロ** — CLI、コレクター、エンジン、ストレージはPython標準ライブラリのみを使用。オプションのエクストラ（`[web]`、`[tui]`、`[mcp]`）は必要な場合にのみ依存関係を追加します。
 2. **共有データレイヤー** — 同じSQLiteデータベースがCLI、Web、MCP、Prometheusに対応。別々のデータストアはありません。
-3. **アダプターパターン** — 全7エンジンが`InferenceEngine` ABCを実装。新しいエンジンの追加 = 1ファイル + `detect.py`への登録。
+3. **アダプターパターン** — すべてのエンジンアダプターが`InferenceEngine` ABCを実装。新しいエンジンの追加 = 1ファイル + `detect.py`への登録。
 4. **遅延インポート** — 各CLIコマンドはローカルで依存関係をインポートし、起動時間を短く保ちます。
 5. **macOSネイティブ** — GPU用`ioreg`、デーモン用`launchd`、推論アクティビティ用`lsof`。Linuxの抽象化なし。

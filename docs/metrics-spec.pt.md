@@ -88,6 +88,8 @@ tok_per_sec_per_watt = tok_per_sec / power_watts
 
 Usa o tok/s corrigido (M1) e a potência por motor (M6).
 
+As exportações agentic e burst trazem este mesmo número, calculado sobre o rail da GPU, como `tok_s_per_gpu_watt`. O nome antigo `tok_s_per_watt` é um alias obsoleto com o mesmo valor, mantido para que os leitores existentes continuem funcionando; leia `tok_s_per_gpu_watt`.
+
 ### M8. `std_dev_tok_s` — Variância (Pooled)
 
 **Definição**: Desvio padrão pooled intra-prompt — captura o ruído entre execuções **sem** misturar a variância inter-prompt.

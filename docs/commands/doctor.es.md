@@ -48,7 +48,7 @@ Doctor
 ## Verificaciones
 
 - **Sistema**: Detección de Apple Silicon, RAM, presión de memoria, estado térmico
-- **Motor**: Accesibilidad y versión de los 7 motores soportados; parámetros de ejecución de Ollama (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
+- **Motor**: Accesibilidad y versión de nueve motores (Ollama, LM Studio, mlx-lm, llama.cpp, vllm-mlx, oMLX, Exo, mlx-serve, Splash); parámetros de ejecución de Ollama (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
 - **Base de datos**: Versión del esquema SQLite, tamaño, marca de tiempo de la última entrada
 - **Daemon**: Estado del LaunchAgent para los servicios de monitoreo y web
 - **Alertas**: Configuración de URL del webhook y conectividad

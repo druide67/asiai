@@ -47,7 +47,8 @@ Scansiona le porte predefinite più un range esteso:
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm o llama.cpp |
-| 8000-8009 | oMLX o vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx o Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Livello 3: Rilevamento processi (fallback)

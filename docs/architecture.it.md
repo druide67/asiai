@@ -14,7 +14,7 @@ Come i dati fluiscono attraverso asiai — dai sensori hardware al terminale, al
 
 | Livello | File | Ruolo |
 |-------|-------|------|
-| **Motori** | `src/asiai/engines/` | ABC `InferenceEngine` + 7 adapter (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo). Classe base `OpenAICompatEngine` per motori compatibili con OpenAI. |
+| **Motori** | `src/asiai/engines/` | ABC `InferenceEngine` + un adapter per ogni motore supportato. Classe base `OpenAICompatEngine` per motori compatibili con OpenAI. |
 | **Collettori** | `src/asiai/collectors/` | Metriche di sistema: `gpu.py` (ioreg), `system.py` (CPU, memoria, termica), `processes.py` (attività di inferenza via lsof). |
 | **Benchmark** | `src/asiai/benchmark/` | `runner.py` (warmup + N esecuzioni, mediana, stddev, CI95), `prompts.py` (prompt di test), `card.py` (generazione scheda SVG). |
 | **Storage** | `src/asiai/storage/` | `db.py` (SQLite WAL, tutti i CRUD), `schema.py` (tabelle + migrazioni). |
@@ -65,6 +65,6 @@ AI agent → stdio/SSE/HTTP → FastMCP → tool call
 
 1. **Zero dipendenze per il core** — CLI, collettori, motori, storage usano solo la stdlib Python. Gli extra opzionali (`[web]`, `[tui]`, `[mcp]`) aggiungono dipendenze solo quando necessario.
 2. **Livello dati condiviso** — Lo stesso database SQLite serve CLI, web, MCP e Prometheus. Nessun archivio dati separato.
-3. **Pattern adapter** — Tutti i 7 motori implementano l'ABC `InferenceEngine`. Aggiungere un nuovo motore = 1 file + registrazione in `detect.py`.
+3. **Pattern adapter** — Ogni adapter di motore implementa l'ABC `InferenceEngine`. Aggiungere un nuovo motore = 1 file + registrazione in `detect.py`.
 4. **Import lazy** — Ogni comando CLI importa le sue dipendenze localmente, mantenendo veloce il tempo di avvio.
 5. **Nativo macOS** — `ioreg` per la GPU, `launchd` per i daemon, `lsof` per l'attività di inferenza. Nessuna astrazione Linux.

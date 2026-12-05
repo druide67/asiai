@@ -48,7 +48,7 @@ Doctor
 ## Prüfungen
 
 - **System**: Apple-Silicon-Erkennung, RAM, Speicherdruck, thermischer Zustand
-- **Engines**: Erreichbarkeit und Version aller 7 unterstützten Engines; Ollama-Laufzeitparameter (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
+- **Engines**: Erreichbarkeit und Version von neun Engines (Ollama, LM Studio, mlx-lm, llama.cpp, vllm-mlx, oMLX, Exo, mlx-serve, Splash); Ollama-Laufzeitparameter (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
 - **Datenbank**: SQLite-Schemaversion, Größe, Zeitstempel des letzten Eintrags
 - **Daemon**: LaunchAgent-Status für Monitor- und Web-Dienste
 - **Alerting**: Webhook-URL-Konfiguration und Konnektivität

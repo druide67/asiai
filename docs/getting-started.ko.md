@@ -64,7 +64,7 @@ Benchmark: qwen3.5
 | **tok/s** | 생성 속도 (토큰/초), 프롬프트 처리 제외 |
 | **TTFT** | 첫 번째 토큰까지의 시간 — 프롬프트 처리 지연 시간 |
 | **Power** | GPU 전력 소비 (와트) (`sudo powermetrics`) |
-| **tok/s/W** | 에너지 효율 — 와트당 초당 토큰 수 |
+| **tok/s/W** | GPU 레일만의 와트당 초당 토큰 수(레거시). 효율의 대표 지표는 SoC 전력 기준 J/토큰 |
 | **Stability** | 실행 간 편차: stable (<5%), variable (<10%), unstable (>10%) |
 | **VRAM** | 메모리 사용량 — 네이티브 (Ollama, LM Studio) 또는 `ri_phys_footprint`를 통한 추정 (모든 엔진) |
 | **Thermal** | CPU 스로틀링 상태 및 속도 제한 백분율 |

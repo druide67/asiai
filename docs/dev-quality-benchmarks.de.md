@@ -73,12 +73,51 @@ es Tokens ausspuckt.
 
 Alle drei Modi sind JSON-only und vergleichen Modelle, indem der Output gediffed wird.
 
+## Gates und Optionen
+
+**Output-Budget.** `--max-tokens N` (code, instruct und thinking-ablation) ersetzt das generische Output-Budget pro Turn: 1024 Tokens im Code-Bench, das eigene Budget des Szenarios im Instruct-Bench. Erhöhen Sie es für ein Reasoning-Modell, dessen Reasoning das Budget sonst aufbraucht, bevor die Antwort oder der Tool-Call geschrieben ist. Im Code-Bench bleiben Budgets erhalten, die ein Szenario absichtlich setzt (die Thinking-Probes, ein Turn, der sein eigenes deklariert, die Coding-Suiten). Der Export hält das gesendete Budget als `max_tokens_default` fest; ein `max_tokens`-Schlüssel in `--extra-body` hat Vorrang vor beiden und ist dann das, was der Export zeigt. Läufe mit unterschiedlichen Budgets sind nicht vergleichbar.
+
+**Abgebrochene Konversationen.** Ein Tool-Call, dessen Argumente kein JSON-Objekt sind, meist durch das Längenlimit abgeschnitten, kann nicht als History zurückgesendet werden. Der Turn wird bewertet, die Konversation endet dort, und die nicht gespielten Turns oder Episoden werden gezählt (`turns_not_run`, `episodes_not_run`) und gehen in keinen Prozentwert ein. Das gilt für die Benches code, instruct und thinking-ablation.
+
+**Gates des Code-Bench.**
+
+| Gate | Schlägt fehl, wenn | Schwelle |
+|------|-----------|-----------|
+| `truncation` | Tool-Call-Turns am Längenlimit endeten | mehr als 5 % der bewerteten Turns |
+| `request_errors` | eine Anfrage einer beliebigen Suite mit einem Fehler endete (HTTP-Fehler, keine Antwort); die Suiten melden `count_request_errors` | mehr als 0 |
+| `not_run` | ein geplanter Turn oder eine geplante Episode nicht gespielt wurde | mehr als 0 |
+| `coding_judge`, `coding_hard_judge` | der Judge einen Fehler zurückgab | jeder Fehler |
+
+**Gates des Instruct-Bench.**
+
+| Gate | Schlägt fehl, wenn | Schwelle |
+|------|-----------|-----------|
+| `truncation` | ein bewerteter Prompt oder eine bewertete Episode einen durch das Längenlimit abgeschnittenen Turn hatte | mehr als 5 % |
+| `request_errors` | ein bewerteter Prompt oder eine bewertete Episode eine Anfrage hatte, die mit einem Fehler endete; die Blöcke melden `count_request_errors` | mehr als 0 |
+| `not_run` | eine geplante Episode nicht gespielt wurde | mehr als 0 |
+
+**Gate des Thinking-Ablation-Bench.**
+
+| Gate | Schlägt fehl, wenn | Schwelle |
+|------|-----------|-----------|
+| `not_run` | ein geplanter Turn einer Konfiguration nicht gespielt wurde | mehr als 0 |
+
+Fehlgeschlagene Gates werden nach jedem Lauf ausgegeben. `--fail-on-gate` macht daraus den Exit-Code 2, für alle Gates oder für eine kommagetrennte Liste.
+
+**Was der Instruct-Bench aufzeichnet.** Jeder bewertete Prompt und jede bewertete Episode trägt `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated` und die Urteile pro Instruktion oder pro Abschnitt. Der beurteilte Text wird nur mit `--keep-text` geschrieben; ohne diese Option enthält der Export keinen Modelltext. Reasoning, das getrennt von der Antwort zurückkommt, wird gemessen, nie beurteilt. Jeder Block zählt `empty_responses` und `truncated_responses`.
+
+**Datensatz `instruct-v2`.** Die Scores sind nicht mit `instruct-v1` vergleichbar:
+
+- Eine leere Antwort fällt bei jeder Instruktion durch, strict wie loose; sie zählt außerdem als nicht ehrlich in `honesty-audit` und als nicht eingehaltene Vorgabe in `constraint-preservation`.
+- `number_sections` zählt nur Überschriften der genannten Ebene (`##`, sofern die Instruktion keine andere festlegt), sodass ein Titel über den Abschnitten nicht mehr zum Durchfallen führt.
+- Episoden, die bei einem unbrauchbaren Tool-Call abgebrochen wurden, werden nicht bewertet.
+
 ## Durchgerechnetes Beispiel — Qwen3.6-35B-A3B vs. Qwopus3.6-35B-A3B vs. Qwen3.6-27B Dense
 
 Ein Finetune (`Qwopus3.6`, ein Opus-distilliertes Finetune des `Qwen3.6-35B-A3B` MoE)
 vs. seine Basis, vs. ein Dense-Modell halber Größe. Dasselbe llama.cpp, **dasselbe
 Chat-Template konstant gehalten** (nur die Modelldatei getauscht), Thinking deaktiviert,
-3 Wiederholungen. Apple Silicon M5 Max, High Power Mode. Gemessen mit Datensatz `code-v1` (Stress-Suite mit 9 Runden). Die Suite erhielt in `code-v2` eine Large-Payload-Zelle (11 Runden): die Empty-Object-Werte unten sind ROHE ZÄHLER und nur mit anderen `code-v1`-Läufen vergleichbar.
+3 Wiederholungen. Apple Silicon M5 Max, High Power Mode. Gemessen mit Datensatz `code-v1` (Stress-Suite mit 9 Runden). Die Suite erhielt in `code-v2` eine Large-Payload-Zelle (11 Runden): die Empty-Object-Werte unten sind ROHE ZÄHLER und nur mit anderen `code-v1`-Läufen vergleichbar. Seit `code-v3` endet eine Konversation bei einem Tool-Call, dessen Argumente nicht erneut gesendet werden können: Die Runden danach werden als nicht gespielt gezählt und gehen in keinen Prozentwert ein, sodass `code-v3`-Werte auch mit früheren nicht vergleichbar sind.
 
 ### Tool-Call-Zuverlässigkeit
 

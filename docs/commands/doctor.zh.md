@@ -48,7 +48,7 @@ Doctor
 ## 检查项
 
 - **系统**：Apple Silicon 检测、RAM、内存压力、温控状态
-- **引擎**：所有 7 个支持引擎的可达性和版本；Ollama 运行时参数（host、num_parallel、max_loaded_models、keep_alive、flash_attention）
+- **引擎**：九个引擎（Ollama、LM Studio、mlx-lm、llama.cpp、vllm-mlx、oMLX、Exo、mlx-serve、Splash）的可达性和版本；Ollama 运行时参数（host、num_parallel、max_loaded_models、keep_alive、flash_attention）
 - **数据库**：SQLite schema 版本、大小、最后条目时间戳
 - **守护进程**：monitor 和 web 服务的 LaunchAgent 状态
 - **告警**：Webhook URL 配置和连通性

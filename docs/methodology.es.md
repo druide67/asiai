@@ -79,11 +79,13 @@ El delta de 24ms representa la sobrecarga HTTP en localhost. Esta sobrecarga es 
 
 Potencia promedio de GPU durante la ejecución, medida mediante el framework Apple IOReport Energy Model (sin necesidad de sudo). Una medición por motor — sin promedios a nivel de sesión.
 
-### tok/s/W — Eficiencia energética
+### tok/s/W — Eficiencia solo en el raíl de GPU
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` es solo el raíl de GPU, no la potencia de la máquina: la potencia de la CPU, de la memoria y del controlador de memoria queda fuera, por lo que esta cifra sobrestima la eficiencia y no sirve para clasificar motores. La cifra de eficiencia de referencia es la energía por token sobre la potencia del SoC.
 
 ### Varianza — Desviación estándar combinada
 

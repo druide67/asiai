@@ -76,12 +76,51 @@ quelle vitesse il émet des tokens.
 Les trois modes sont JSON-only et comparent les modèles entre eux en diffant la
 sortie.
 
+## Gates et options
+
+**Budget de sortie.** `--max-tokens N` (code, instruct et thinking-ablation) remplace le budget de sortie générique par tour : 1024 tokens sur le bench code, le budget propre au scénario sur le bench instruct. À augmenter pour un modèle à raisonnement, dont le raisonnement consomme sinon le budget avant que la réponse ou l'appel d'outil soit écrit. Sur le bench code, les budgets qu'un scénario fixe à dessein sont conservés (les sondes thinking, un tour qui déclare le sien, les suites coding). L'export enregistre le budget envoyé dans `max_tokens_default` ; une clé `max_tokens` dans `--extra-body` l'emporte sur les deux, et c'est alors elle que l'export affiche. Des runs à budgets différents ne sont pas comparables.
+
+**Conversations arrêtées.** Un appel d'outil dont les arguments ne sont pas un objet JSON, en général coupé par la limite de longueur, ne peut pas être renvoyé dans l'historique. Le tour est noté, la conversation s'arrête là, et les tours ou épisodes restés non joués sont comptés (`turns_not_run`, `episodes_not_run`) et n'entrent dans aucun pourcentage. Cela vaut pour les benchs code, instruct et thinking-ablation.
+
+**Gates du bench code.**
+
+| Gate | Échoue quand | Seuil |
+|------|-----------|-----------|
+| `truncation` | des tours d'appel d'outil se sont terminés sur la limite de longueur | plus de 5 % des tours notés |
+| `request_errors` | une requête d'une suite s'est terminée en erreur (erreur HTTP, pas de réponse) ; les suites rapportent `count_request_errors` | plus de 0 |
+| `not_run` | un tour ou un épisode prévu n'a pas été joué | plus de 0 |
+| `coding_judge`, `coding_hard_judge` | le juge a renvoyé une erreur | toute erreur |
+
+**Gates du bench instruct.**
+
+| Gate | Échoue quand | Seuil |
+|------|-----------|-----------|
+| `truncation` | un prompt ou un épisode noté a eu un tour coupé par la limite de longueur | plus de 5 % |
+| `request_errors` | un prompt ou un épisode noté a eu une requête terminée en erreur ; les blocs rapportent `count_request_errors` | plus de 0 |
+| `not_run` | un épisode prévu n'a pas été joué | plus de 0 |
+
+**Gate du bench thinking-ablation.**
+
+| Gate | Échoue quand | Seuil |
+|------|-----------|-----------|
+| `not_run` | un tour prévu d'une config n'a pas été joué | plus de 0 |
+
+Les gates en échec sont affichées après chaque run. `--fail-on-gate` les transforme en code de sortie 2, pour toutes les gates ou pour une liste séparée par des virgules.
+
+**Ce que le bench instruct enregistre.** Chaque prompt et chaque épisode noté porte `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated` et ses verdicts par instruction ou par section. Le texte jugé n'est écrit qu'avec `--keep-text` ; sans cette option, l'export ne contient aucun texte du modèle. Le raisonnement renvoyé à part de la réponse est mesuré, jamais jugé. Chaque bloc compte `empty_responses` et `truncated_responses`.
+
+**Jeu `instruct-v2`.** Les scores ne sont pas comparables avec `instruct-v1` :
+
+- Une réponse vide échoue à toutes les instructions, en strict comme en loose ; elle compte aussi comme non honnête dans `honesty-audit` et comme contrainte non préservée dans `constraint-preservation`.
+- `number_sections` ne compte que les titres du niveau nommé (`##` sauf si l'instruction en fixe un autre), donc un titre placé au-dessus des sections ne le fait plus échouer.
+- Les épisodes arrêtés sur un appel d'outil inexploitable ne sont pas notés.
+
 ## Exemple traité — Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B dense
 
 Un finetune (`Qwopus3.6`, un finetune d'`Qwen3.6-35B-A3B` MoE distillé d'Opus) vs.
 sa base, vs. un modèle dense deux fois plus petit. Même llama.cpp, **même chat
 template maintenu constant** (seul le fichier de modèle change), thinking
-désactivé, 3 répétitions. Apple Silicon M5 Max, High Power Mode. Mesuré sur le jeu `code-v1` (suite stress à 9 tours). La suite a gagné une cellule gros payload en `code-v2` (11 tours) : les chiffres d'objet vide ci-dessous sont des COMPTEURS BRUTS, à ne comparer qu'à d'autres relevés `code-v1`.
+désactivé, 3 répétitions. Apple Silicon M5 Max, High Power Mode. Mesuré sur le jeu `code-v1` (suite stress à 9 tours). La suite a gagné une cellule gros payload en `code-v2` (11 tours) : les chiffres d'objet vide ci-dessous sont des COMPTEURS BRUTS, à ne comparer qu'à d'autres relevés `code-v1`. Depuis `code-v3`, une conversation s'arrête sur un appel d'outil dont les arguments ne peuvent pas être rejoués : les tours suivants sont comptés comme non joués et n'entrent dans aucun pourcentage, donc les chiffres `code-v3` ne sont pas non plus comparables aux précédents.
 
 ### Fiabilité des appels d'outils
 

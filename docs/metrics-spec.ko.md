@@ -88,6 +88,8 @@ tok_per_sec_per_watt = tok_per_sec / power_watts
 
 보정된 tok/s(M1)와 엔진별 전력(M6)을 사용.
 
+agentic 및 burst 내보내기는 동일한 GPU 레일 기준 수치를 `tok_s_per_gpu_watt`로 담습니다. 이전 이름 `tok_s_per_watt`는 값이 같은 사용 중단(deprecated) 별칭으로, 기존 리더가 계속 동작하도록 유지됩니다. `tok_s_per_gpu_watt`를 읽으세요.
+
 ### M8. `std_dev_tok_s` — 분산 (풀드)
 
 **정의**: 풀드 프롬프트 내 표준편차 — 프롬프트 간 분산을 혼합하지 않고 실행 간 노이즈를 포착합니다.

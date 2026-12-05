@@ -61,11 +61,50 @@ throughput은 품질이 아니다. 모델은 빠르게 decode하면서도 에이
 
 세 모드 모두 JSON 전용이며 출력을 diff하여 모델 간 비교한다.
 
+## 게이트와 옵션
+
+**출력 budget.** `--max-tokens N`(code, instruct, thinking-ablation)은 턴당 일반 출력 budget을 대체한다: code 벤치에서는 1024 토큰, instruct 벤치에서는 시나리오 자체의 budget이다. 추론 모델에서는 이 값을 올려야 한다. 그렇지 않으면 답변이나 tool-call이 쓰이기 전에 추론이 budget을 소진한다. code 벤치에서는 시나리오가 의도적으로 설정한 budget이 유지된다(thinking 프로브, 자체 budget을 선언한 턴, coding 스위트). 내보내기는 전송된 budget을 `max_tokens_default`로 기록한다. `--extra-body`의 `max_tokens` 키는 둘 모두보다 우선하며, 그 경우 내보내기에 표시되는 값도 그것이다. budget이 다른 실행끼리는 비교할 수 없다.
+
+**중단된 대화.** 인자가 JSON 객체가 아닌 tool-call(대개 길이 제한으로 잘린 것)은 히스토리로 다시 보낼 수 없다. 해당 턴은 채점되고 대화는 거기서 중단되며, 실행되지 않고 남은 턴이나 에피소드는 집계되어(`turns_not_run`, `episodes_not_run`) 어떤 백분율에도 들어가지 않는다. 이는 code, instruct, thinking-ablation 벤치에 적용된다.
+
+**code 벤치의 게이트.**
+
+| 게이트 | 실패 조건 | 임계값 |
+|------|-----------|-----------|
+| `truncation` | tool-call 턴이 길이 제한에서 끝남 | 채점된 턴의 5% 초과 |
+| `request_errors` | 어느 스위트든 요청이 오류로 끝남(HTTP 오류, 응답 없음). 스위트는 `count_request_errors`를 보고한다 | 0 초과 |
+| `not_run` | 계획된 턴 또는 에피소드가 실행되지 않음 | 0 초과 |
+| `coding_judge`, `coding_hard_judge` | 심판이 오류를 반환함 | 한 번이라도 |
+
+**instruct 벤치의 게이트.**
+
+| 게이트 | 실패 조건 | 임계값 |
+|------|-----------|-----------|
+| `truncation` | 채점된 프롬프트 또는 에피소드에 길이 제한으로 잘린 턴이 있음 | 5% 초과 |
+| `request_errors` | 채점된 프롬프트 또는 에피소드에 오류로 끝난 요청이 있음. 블록은 `count_request_errors`를 보고한다 | 0 초과 |
+| `not_run` | 계획된 에피소드가 실행되지 않음 | 0 초과 |
+
+**thinking-ablation 벤치의 게이트.**
+
+| 게이트 | 실패 조건 | 임계값 |
+|------|-----------|-----------|
+| `not_run` | 어떤 설정의 계획된 턴이 실행되지 않음 | 0 초과 |
+
+실패한 게이트는 매 실행 후 출력된다. `--fail-on-gate`는 모든 게이트 또는 쉼표로 구분한 목록에 대해 이를 종료 코드 2로 바꾼다.
+
+**instruct 벤치가 기록하는 것.** 채점된 모든 프롬프트와 에피소드는 `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated`와 지시별 또는 섹션별 판정을 담는다. 판정 대상 텍스트는 `--keep-text`를 줄 때만 기록되며, 주지 않으면 내보내기에 모델 텍스트가 들어가지 않는다. 답변과 분리되어 반환된 추론은 측정될 뿐 판정되지 않는다. 각 블록은 `empty_responses`와 `truncated_responses`를 센다.
+
+**데이터셋 `instruct-v2`.** 점수는 `instruct-v1`과 비교할 수 없다:
+
+- 빈 답변은 strict와 loose 모두에서 모든 지시에 실패한다. 또한 `honesty-audit`에서는 정직하지 않은 것으로, `constraint-preservation`에서는 제약이 보존되지 않은 것으로 집계된다.
+- `number_sections`는 지정된 레벨의 제목만 센다(지시가 다른 레벨을 정하지 않으면 `##`). 따라서 섹션 위에 있는 제목 때문에 실패하지 않는다.
+- 사용할 수 없는 tool-call에서 중단된 에피소드는 채점되지 않는다.
+
 ## 실제 예시 — Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B 밀집형
 
 파인튜닝(`Qwopus3.6`, `Qwen3.6-35B-A3B` MoE의 Opus-distilled 파인튜닝) 대 그 베이스,
 대 절반 크기의 밀집형 모델. 동일한 llama.cpp, **동일한 chat 템플릿 고정**(모델
-파일만 교체), thinking 비활성화, 3회 반복. Apple Silicon M5 Max, High Power Mode. 데이터셋 `code-v1`(9턴 스트레스 스위트)에서 측정. `code-v2`에서 대용량 페이로드 셀이 추가되어 11턴이 되었습니다. 아래 빈 객체 수치는 원시 카운트이므로 다른 `code-v1` 실행과만 비교하십시오.
+파일만 교체), thinking 비활성화, 3회 반복. Apple Silicon M5 Max, High Power Mode. 데이터셋 `code-v1`(9턴 스트레스 스위트)에서 측정. `code-v2`에서 대용량 페이로드 셀이 추가되어 11턴이 되었습니다. 아래 빈 객체 수치는 원시 카운트이므로 다른 `code-v1` 실행과만 비교하십시오. `code-v3`부터는 인자를 다시 보낼 수 없는 tool-call에서 대화가 중단됩니다. 그 이후의 턴은 실행되지 않은 것으로 집계되어 어떤 백분율에도 들어가지 않으므로, `code-v3` 수치 역시 이전 수치와 비교할 수 없습니다.
 
 ### tool-call 신뢰성
 

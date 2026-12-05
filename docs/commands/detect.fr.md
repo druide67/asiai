@@ -47,7 +47,8 @@ Scanne les ports par défaut plus une plage étendue :
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm ou llama.cpp |
-| 8000-8009 | oMLX ou vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx ou Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Niveau 3 : Détection de processus (secours)
