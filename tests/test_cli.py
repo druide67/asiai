@@ -888,6 +888,112 @@ def test_fail_on_gate_accepts_a_gate_the_result_emits_on_a_non_agentic_bench():
     assert _gate_exit_code(args, "language", _language_payload()) == 0
 
 
+# --- --fail-on-gate names are checked before anything is measured ----------
+
+_MODE_FLAGS = {
+    "standard": [],
+    "agentic": ["--agentic-mode"],
+    "burst": ["--burst-mode"],
+    "code": ["--code"],
+    "language": ["--language", "fr"],
+    "instruct": ["--instruct"],
+    "thinking-ablation": ["--thinking-ablation"],
+}
+_MODE_RUNNERS = (
+    "_run_agentic_bench",
+    "_run_burst_bench",
+    "_run_code_bench",
+    "_run_language_bench",
+    "_run_instruct_bench",
+    "_run_thinking_ablation_bench",
+)
+
+
+def _main_with_runners_patched(argv):
+    """Run main() with every bench entry point mocked → (rc, mocks by name)."""
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        mocks = {
+            name: stack.enter_context(patch(f"asiai.cli.{name}", return_value=0))
+            for name in _MODE_RUNNERS
+        }
+        mocks["_discover_engines"] = stack.enter_context(
+            patch("asiai.cli._discover_engines", return_value=[])
+        )
+        rc = main(argv)
+    return rc, mocks
+
+
+@pytest.mark.parametrize("bench_type", sorted(_MODE_FLAGS))
+def test_unknown_gate_is_refused_before_the_run(bench_type, capsys):
+    rc, mocks = _main_with_runners_patched(
+        ["bench", *_MODE_FLAGS[bench_type], "--fail-on-gate", "no_such_gate"]
+    )
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert f"--fail-on-gate: no such gate for {bench_type}: no_such_gate" in err
+    assert "refusing: an enforcement that cannot enforce." in err
+    for name, mock in mocks.items():
+        assert not mock.called, f"{name} ran before the gate name was refused"
+
+
+def test_one_unknown_gate_among_known_ones_is_refused_before_the_run(capsys):
+    rc, mocks = _main_with_runners_patched(
+        ["bench", "--code", "--fail-on-gate", "truncation,trunkation"]
+    )
+    assert rc == 2
+    assert "no such gate for code: trunkation" in capsys.readouterr().err
+    assert not mocks["_run_code_bench"].called
+
+
+@pytest.mark.parametrize(
+    ("flags", "gates", "runner"),
+    [
+        (["--code"], ["truncation"], "_run_code_bench"),
+        (["--code"], ["truncation,coding_judge,coding_hard_judge"], "_run_code_bench"),
+        (["--code"], [], "_run_code_bench"),  # bare form
+        (["--code"], ["all"], "_run_code_bench"),
+        (["--instruct"], [], "_run_instruct_bench"),
+        (["--agentic-mode"], ["output_validity,thinking"], "_run_agentic_bench"),
+        (["--burst-mode"], [], "_run_burst_bench"),
+        (["--language", "fr"], ["fluency_judge"], "_run_language_bench"),
+    ],
+)
+def test_known_gates_and_the_bare_form_reach_the_run(flags, gates, runner):
+    rc, mocks = _main_with_runners_patched(["bench", *flags, "--fail-on-gate", *gates])
+    assert rc == 0
+    mocks[runner].assert_called_once()
+
+
+def test_every_documented_gate_passes_the_early_check():
+    import argparse
+
+    from asiai.benchmark.result_model import DOCUMENTED_GATES
+    from asiai.cli import _preflight_bench_args
+
+    assert set(_MODE_FLAGS) >= set(DOCUMENTED_GATES)
+    attrs = {
+        "agentic": "agentic_mode",
+        "burst": "burst_mode",
+        "code": "code_mode",
+        "language": "language",
+        "standard": None,
+    }
+    for bench_type, names in DOCUMENTED_GATES.items():
+        ns = argparse.Namespace(fail_on_gate=",".join(sorted(names)))
+        if attrs[bench_type]:
+            setattr(ns, attrs[bench_type], True)
+        assert _preflight_bench_args(ns) == 0, bench_type
+
+
+def test_history_does_not_validate_gate_names(tmp_path):
+    rc, _ = _main_with_runners_patched(
+        ["bench", "--db", str(tmp_path / "m.db"), "--history", "24h", "--fail-on-gate", "nope"]
+    )
+    assert rc == 0
+
+
 def test_truncation_gate_decides_the_exit_code(capsys):
     import argparse
 

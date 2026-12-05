@@ -790,6 +790,43 @@ def _card_mode_result(args: argparse.Namespace, bench_type: str, payload: dict) 
         print(yellow(f"  ⚠ card generation failed: {e}"), file=sys.stderr)
 
 
+def _gate_selection(args: argparse.Namespace) -> tuple[bool, set[str] | None]:
+    """``(enforce, only)`` from --fail-on-gate; ``only`` None = every gate."""
+    # argparse yields None (absent), "all" (bare flag) or a comma-separated
+    # list; a plain bool can come from a programmatic caller, and False there
+    # has to mean "do not enforce" rather than "enforce nothing named False".
+    selected = getattr(args, "fail_on_gate", None)
+    enforce = selected is not None and selected is not False
+    # ``True`` covers programmatic callers built before the subset form existed.
+    only = (
+        None
+        if selected in (None, "all", True)
+        else {g.strip() for g in str(selected).split(",") if g.strip()}
+    )
+    return enforce, only
+
+
+def _refuse_unknown_gates(
+    only: set[str], bench_type: str, emitted: frozenset[str] | set[str] = frozenset()
+) -> bool:
+    """Print and return True when ``only`` names a gate this bench type lacks.
+
+    Valid = documented for the bench type, or in ``emitted`` (the names a
+    finished result carries). Called before the run with the documented names
+    alone, and again after it as a safety net.
+    """
+    from asiai.benchmark.result_model import DOCUMENTED_GATES
+    from asiai.display.formatters import red
+
+    unknown = only - DOCUMENTED_GATES.get(bench_type, frozenset()) - set(emitted)
+    if not unknown:
+        return False
+    names = ", ".join(sorted(unknown))
+    print(red(f"✗ --fail-on-gate: no such gate for {bench_type}: {names}"), file=sys.stderr)
+    print(red("  refusing: an enforcement that cannot enforce."), file=sys.stderr)
+    return True
+
+
 def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) -> int:
     """Surface every failed quality gate; exit non-zero under --fail-on-gate.
 
@@ -817,17 +854,7 @@ def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) ->
     from asiai.benchmark.result_model import build_result
     from asiai.display.formatters import red, yellow
 
-    # argparse yields None (absent), "all" (bare flag) or a comma-separated
-    # list; a plain bool can come from a programmatic caller, and False there
-    # has to mean "do not enforce" rather than "enforce nothing named False".
-    selected = getattr(args, "fail_on_gate", None)
-    enforce = selected is not None and selected is not False
-    # ``True`` covers programmatic callers built before the subset form existed.
-    only = (
-        None
-        if selected in (None, "all", True)
-        else {g.strip() for g in str(selected).split(",") if g.strip()}
-    )
+    enforce, only = _gate_selection(args)
     try:
         gates = build_result(bench_type, payload).gates
         failed = [g for g in gates if not g.passed]
@@ -842,16 +869,9 @@ def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) ->
         return 0
     if enforce and only:
         # A name this bench type cannot emit is a typo: refuse loudly rather
-        # than enforce nothing and look obeyed.
-        from asiai.benchmark.result_model import DOCUMENTED_GATES
-
-        # Valid = documented for this bench type OR emitted by this result
-        # (burst and code name their gates from the data).
-        unknown = only - DOCUMENTED_GATES.get(bench_type, frozenset()) - {g.name for g in gates}
-        if unknown:
-            names = ", ".join(sorted(unknown))
-            print(red(f"✗ --fail-on-gate: no such gate for {bench_type}: {names}"), file=sys.stderr)
-            print(red("  refusing: an enforcement that cannot enforce."), file=sys.stderr)
+        # than enforce nothing and look obeyed. cmd_bench already refused the
+        # documented names before the run; this covers every other caller.
+        if _refuse_unknown_gates(only, bench_type, {g.name for g in gates}):
             return 2
         not_evaluated = only - {g.name for g in gates}
         if not_evaluated:
@@ -913,6 +933,37 @@ def _export_mode_result(args: argparse.Namespace, bench_type: str, payload: dict
         print(red(f"✗ export failed: {e}"), file=sys.stderr)
         return 1
     print(f"  {green('✓')} Exported to {path}")
+    return 0
+
+
+def _bench_type(args: argparse.Namespace) -> str | None:
+    """The bench type cmd_bench will run, in its dispatch order; None when the
+    invocation measures nothing (history, backfill)."""
+    if getattr(args, "agentic_mode", False):
+        return "agentic"
+    if getattr(args, "burst_mode", False):
+        return "burst"
+    if getattr(args, "code_mode", False):
+        return "code"
+    if getattr(args, "language", None):
+        return "language"
+    if getattr(args, "instruct", False):
+        return "instruct"
+    if getattr(args, "thinking_ablation", False):
+        return "thinking-ablation"
+    if getattr(args, "backfill_runs", False) or getattr(args, "history", None):
+        return None
+    return "standard"
+
+
+def _preflight_bench_args(args: argparse.Namespace) -> int:
+    """Refuse, before anything is measured, what the run could not honour."""
+    bench_type = _bench_type(args)
+    if bench_type is None:
+        return 0
+    enforce, only = _gate_selection(args)
+    if enforce and only and _refuse_unknown_gates(only, bench_type):
+        return 2
     return 0
 
 
@@ -1585,6 +1636,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
         query_benchmarks,
         store_benchmark,
     )
+
+    preflight_rc = _preflight_bench_args(args)
+    if preflight_rc:
+        return preflight_rc
 
     db_path = args.db or DEFAULT_DB_PATH
     init_db(db_path)
