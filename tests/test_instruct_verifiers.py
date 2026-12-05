@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from asiai.benchmark.instruct_verifiers import REGISTRY, evaluate_prompt, verify
 
 
@@ -40,6 +42,21 @@ class TestVerifiers:
     def test_number_sections(self):
         assert verify("number_sections", "## A\ntext\n## B", {"exact": 2})
         assert not verify("number_sections", "## A only", {"exact": 2})
+
+    def test_number_sections_ignores_the_title_and_subsections(self):
+        doc = "# Guide\n\n## One\na\n\n### Detail\nx\n\n## Two\nb\n\n## Three\nc\n"
+        assert verify("number_sections", doc, {"exact": 3}, loose=False)
+        assert verify("number_sections", doc, {"exact": 3}, loose=True)
+
+    def test_number_sections_fails_on_one_section_too_many(self):
+        doc = "# Guide\n\n## One\na\n\n## Two\nb\n\n## Three\nc\n\n## Four\nd\n"
+        assert not verify("number_sections", doc, {"exact": 3}, loose=False)
+        assert not verify("number_sections", doc, {"exact": 3}, loose=True)
+
+    def test_number_sections_does_not_count_another_level(self):
+        doc = "### One\na\n\n### Two\nb\n\n### Three\nc\n"
+        assert not verify("number_sections", doc, {"exact": 3})
+        assert verify("number_sections", doc, {"exact": 3, "level": 3})
 
     def test_title(self):
         assert verify("title", "<<My Title>>\nbody", {})
@@ -121,3 +138,36 @@ class TestEvaluatePrompt:
         bad = evaluate_prompt("three, words, here", instructions)  # has commas
         assert bad["prompt_strict"] is False
         assert sum(1 for i in bad["instructions"] if i["strict"]) == 1  # word-count still ok
+
+
+_NEGATIVE = [
+    {"type": "forbidden_words", "args": {"forbidden": ["very"]}},
+    {"type": "no_commas", "args": {}},
+    {"type": "all_lowercase", "args": {}},
+    {"type": "all_uppercase", "args": {}},
+    {"type": "number_words", "args": {"max": 40}},
+]
+
+
+class TestEmptyResponse:
+    @pytest.mark.parametrize("response", ["", "   ", "\n\t \n"])
+    def test_empty_answer_fails_every_instruction(self, response):
+        out = evaluate_prompt(response, _NEGATIVE)
+        assert out["empty"] is True
+        assert [i["strict"] for i in out["instructions"]] == [False] * len(_NEGATIVE)
+        assert [i["loose"] for i in out["instructions"]] == [False] * len(_NEGATIVE)
+        assert out["prompt_strict"] is False and out["prompt_loose"] is False
+
+    def test_non_empty_answer_still_passes_negative_instructions(self):
+        out = evaluate_prompt("a plain answer", [_NEGATIVE[0], _NEGATIVE[1], _NEGATIVE[2]])
+        assert out["empty"] is False
+        assert out["prompt_strict"] is True and out["prompt_loose"] is True
+
+    def test_loose_never_passes_on_an_emptied_variant(self):
+        # Dropping the only offending line leaves nothing: that is not a pass.
+        assert not verify("no_commas", "one, two\n", {}, loose=True)
+        assert not verify("forbidden_words", "very\n ", {"forbidden": ["very"]}, loose=True)
+
+    def test_unknown_type_is_refused_even_when_empty(self):
+        with pytest.raises(KeyError):
+            evaluate_prompt("", [{"type": "nope", "args": {}}])

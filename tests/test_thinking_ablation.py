@@ -73,6 +73,7 @@ class TestRun:
         assert set(cells) == {"enable-off", "enable-on-preserve-on", "enable-on-preserve-off"}
         for c in cells.values():
             assert c["turns"] == len(ABLATION_TOOLCALL_TURNS)
+            assert c["turns_not_run"] == 0
             for k in (
                 "pct_clean",
                 "latency_ms_mean",
@@ -87,6 +88,32 @@ class TestRun:
         assert cells["enable-off"]["reasoning_chars_mean"] == 0
         assert cells["enable-on-preserve-on"]["reasoning_chars_mean"] > 0
         assert cells["enable-on-preserve-off"]["reasoning_chars_mean"] > 0
+
+    def test_cut_tool_call_stops_the_conversation(self):
+        sent: list[int] = []
+
+        def cut_second(base_url, model, messages, **kw):
+            sent.append(len(messages))
+            res = _responder(base_url, model, messages, **kw)
+            if len(sent) == 2:
+                res.tool_calls = [{**_tc(), "arguments_raw": '{"pattern":"x'}]
+                res.finish_reason = "length"
+            return res
+
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=cut_second),
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            out = run_thinking_ablation("u", "e", "m")
+        total = len(ABLATION_TOOLCALL_TURNS)
+        first, second = out["cells"][0], out["cells"][1]
+        assert first["turns"] == 2
+        assert first["turns_not_run"] == total - 2
+        assert first["pct_clean"] == 50.0
+        # The next config starts a fresh conversation and runs in full.
+        assert sent[2] == 2
+        assert second["turns"] == total
+        assert second["turns_not_run"] == 0
 
     def test_writes_output(self, tmp_path):
         import json
@@ -128,3 +155,23 @@ class TestAblationWorkloadIsolation:
         budgeted = [t for t in STRESS_TOOLCALL_TURNS if "max_tokens" in t]
         assert len(budgeted) >= 2
         assert all(t["max_tokens"] > 1024 for t in budgeted)
+
+
+class TestOutputBudget:
+    def _run(self, **kw):
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=_responder) as chat_mock,
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            out = run_thinking_ablation("u", "e", "m", **kw)
+        return out, {c.kwargs["max_tokens"] for c in chat_mock.call_args_list}
+
+    def test_default_budget_is_unchanged_and_recorded(self):
+        out, budgets = self._run()
+        assert budgets == {1024}
+        assert out["max_tokens_default"] == 1024
+
+    def test_max_tokens_replaces_the_budget(self):
+        out, budgets = self._run(max_tokens=4096)
+        assert budgets == {4096}
+        assert out["max_tokens_default"] == 4096

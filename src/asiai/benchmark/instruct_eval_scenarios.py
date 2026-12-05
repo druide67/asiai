@@ -15,7 +15,7 @@ Two families:
 
 from __future__ import annotations
 
-DATASET_VERSION = "instruct-v1"
+DATASET_VERSION = "instruct-v2"
 
 # --- verifiable (IFEval-style) ------------------------------------------------
 # Each entry: {id, prompt, instructions:[{type, args}]}. Mix of single- and

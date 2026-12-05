@@ -794,6 +794,43 @@ def _card_mode_result(args: argparse.Namespace, bench_type: str, payload: dict) 
         print(yellow(f"  ⚠ card generation failed: {e}"), file=sys.stderr)
 
 
+def _gate_selection(args: argparse.Namespace) -> tuple[bool, set[str] | None]:
+    """``(enforce, only)`` from --fail-on-gate; ``only`` None = every gate."""
+    # argparse yields None (absent), "all" (bare flag) or a comma-separated
+    # list; a plain bool can come from a programmatic caller, and False there
+    # has to mean "do not enforce" rather than "enforce nothing named False".
+    selected = getattr(args, "fail_on_gate", None)
+    enforce = selected is not None and selected is not False
+    # ``True`` covers programmatic callers built before the subset form existed.
+    only = (
+        None
+        if selected in (None, "all", True)
+        else {g.strip() for g in str(selected).split(",") if g.strip()}
+    )
+    return enforce, only
+
+
+def _refuse_unknown_gates(
+    only: set[str], bench_type: str, emitted: frozenset[str] | set[str] = frozenset()
+) -> bool:
+    """Print and return True when ``only`` names a gate this bench type lacks.
+
+    Valid = documented for the bench type, or in ``emitted`` (the names a
+    finished result carries). Called before the run with the documented names
+    alone, and again after it as a safety net.
+    """
+    from asiai.benchmark.result_model import DOCUMENTED_GATES
+    from asiai.display.formatters import red
+
+    unknown = only - DOCUMENTED_GATES.get(bench_type, frozenset()) - set(emitted)
+    if not unknown:
+        return False
+    names = ", ".join(sorted(unknown))
+    print(red(f"✗ --fail-on-gate: no such gate for {bench_type}: {names}"), file=sys.stderr)
+    print(red("  refusing: an enforcement that cannot enforce."), file=sys.stderr)
+    return True
+
+
 def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) -> int:
     """Surface every failed quality gate; exit non-zero under --fail-on-gate.
 
@@ -821,17 +858,7 @@ def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) ->
     from asiai.benchmark.result_model import build_result
     from asiai.display.formatters import red, yellow
 
-    # argparse yields None (absent), "all" (bare flag) or a comma-separated
-    # list; a plain bool can come from a programmatic caller, and False there
-    # has to mean "do not enforce" rather than "enforce nothing named False".
-    selected = getattr(args, "fail_on_gate", None)
-    enforce = selected is not None and selected is not False
-    # ``True`` covers programmatic callers built before the subset form existed.
-    only = (
-        None
-        if selected in (None, "all", True)
-        else {g.strip() for g in str(selected).split(",") if g.strip()}
-    )
+    enforce, only = _gate_selection(args)
     try:
         gates = build_result(bench_type, payload).gates
         failed = [g for g in gates if not g.passed]
@@ -846,16 +873,9 @@ def _gate_exit_code(args: argparse.Namespace, bench_type: str, payload: dict) ->
         return 0
     if enforce and only:
         # A name this bench type cannot emit is a typo: refuse loudly rather
-        # than enforce nothing and look obeyed.
-        from asiai.benchmark.result_model import DOCUMENTED_GATES
-
-        # Valid = documented for this bench type OR emitted by this result
-        # (burst and code name their gates from the data).
-        unknown = only - DOCUMENTED_GATES.get(bench_type, frozenset()) - {g.name for g in gates}
-        if unknown:
-            names = ", ".join(sorted(unknown))
-            print(red(f"✗ --fail-on-gate: no such gate for {bench_type}: {names}"), file=sys.stderr)
-            print(red("  refusing: an enforcement that cannot enforce."), file=sys.stderr)
+        # than enforce nothing and look obeyed. cmd_bench already refused the
+        # documented names before the run; this covers every other caller.
+        if _refuse_unknown_gates(only, bench_type, {g.name for g in gates}):
             return 2
         not_evaluated = only - {g.name for g in gates}
         if not_evaluated:
@@ -917,6 +937,60 @@ def _export_mode_result(args: argparse.Namespace, bench_type: str, payload: dict
         print(red(f"✗ export failed: {e}"), file=sys.stderr)
         return 1
     print(f"  {green('✓')} Exported to {path}")
+    return 0
+
+
+def _positive_int(arg: str) -> int:
+    """argparse type: an integer >= 1."""
+    try:
+        value = int(arg)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer >= 1, got {arg!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"expected an integer >= 1, got {arg!r}")
+    return value
+
+
+_MAX_TOKENS_MODES = ("code", "instruct", "thinking-ablation")
+
+
+def _bench_type(args: argparse.Namespace) -> str | None:
+    """The bench type cmd_bench will run, in its dispatch order; None when the
+    invocation measures nothing (history, backfill)."""
+    if getattr(args, "agentic_mode", False):
+        return "agentic"
+    if getattr(args, "burst_mode", False):
+        return "burst"
+    if getattr(args, "code_mode", False):
+        return "code"
+    if getattr(args, "language", None):
+        return "language"
+    if getattr(args, "instruct", False):
+        return "instruct"
+    if getattr(args, "thinking_ablation", False):
+        return "thinking-ablation"
+    if getattr(args, "backfill_runs", False) or getattr(args, "history", None):
+        return None
+    return "standard"
+
+
+def _preflight_bench_args(args: argparse.Namespace) -> int:
+    """Refuse, before anything is measured, what the run could not honour."""
+    from asiai.display.formatters import red
+
+    bench_type = _bench_type(args)
+    if bench_type is None:
+        return 0
+    if getattr(args, "max_tokens", None) is not None and bench_type not in _MAX_TOKENS_MODES:
+        modes = ", ".join(f"--{m}" for m in _MAX_TOKENS_MODES)
+        print(red(f"✗ --max-tokens applies to {modes} only."), file=sys.stderr)
+        return 1
+    if getattr(args, "keep_text", False) and bench_type != "instruct":
+        print(red("✗ --keep-text applies to --instruct only."), file=sys.stderr)
+        return 1
+    enforce, only = _gate_selection(args)
+    if enforce and only and _refuse_unknown_gates(only, bench_type):
+        return 2
     return 0
 
 
@@ -1178,6 +1252,7 @@ def _run_code_bench(args: argparse.Namespace) -> int:
         out_path=args.code_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
     )
 
     cr = result.get("code_results", {})
@@ -1194,6 +1269,13 @@ def _run_code_bench(args: argparse.Namespace) -> int:
             f"              empty_object_bug={bug_str}  "
             f"(edit-turns clean={tc['edit_turns_pct_clean']}%)"
         )
+        if tc.get("turns_not_run"):
+            print(
+                yellow(
+                    f"              {tc['turns_not_run']} turns not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
 
     if cr.get("tool_call"):
         _print_toolcall("tool-call", cr["tool_call"])
@@ -1205,6 +1287,13 @@ def _run_code_bench(args: argparse.Namespace) -> int:
             f"  recovery   : recovered={rec['pct_recovered']}%  looped={rec['pct_looped']}%  "
             f"repeated_failing={rec['pct_repeated_failing_call']}%"
         )
+        if rec.get("episodes_not_run"):
+            print(
+                yellow(
+                    f"              {rec['episodes_not_run']} episodes not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
     th = cr.get("thinking")
     if th:
         print(
@@ -1447,6 +1536,8 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
         out_path=args.instruct_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
+        keep_text=bool(getattr(args, "keep_text", False)),
     )
 
     ir = result.get("instruct_results", {})
@@ -1478,6 +1569,17 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
         _print_agentic("research-brief-deep", ir["research_brief_deep"])
     if ir.get("order_control"):
         _print_agentic("order-control", ir["order_control"])
+
+    for key, block in ir.items():
+        if isinstance(block, dict) and block.get("empty_responses"):
+            print(yellow(f"  {key}: {block['empty_responses']} empty answers, scored as failed"))
+        if isinstance(block, dict) and block.get("episodes_not_run"):
+            print(
+                yellow(
+                    f"  {key}: {block['episodes_not_run']} episodes not run "
+                    "(unusable tool-call arguments), excluded from the percentages"
+                )
+            )
 
     def _print_fidelity(label: str, block: dict) -> None:
         metrics = {k: v for k, v in block.items() if k.startswith(("pct_", "mean_"))}
@@ -1554,6 +1656,7 @@ def _run_thinking_ablation_bench(args: argparse.Namespace) -> int:
         out_path=args.thinking_ablation_output,
         engine_version=engine_version,
         on_progress=print,
+        max_tokens=getattr(args, "max_tokens", None),
     )
 
     print(f"\n{bold('Thinking ablation')} — {result['model']} (load={result['load']})")
@@ -1567,6 +1670,13 @@ def _run_thinking_ablation_bench(args: argparse.Namespace) -> int:
             f"(+{cell['ctx_growth']})  "
             f"think_chars/turn={cell['reasoning_chars_mean']}"
         )
+        if cell.get("turns_not_run"):
+            print(
+                yellow(
+                    f"  {'':24}  {cell['turns_not_run']} turns not run "
+                    "(unusable tool-call arguments), excluded from the means"
+                )
+            )
 
     if args.thinking_ablation_output:
         print(f"\nSaved {args.thinking_ablation_output}")
@@ -1589,6 +1699,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
         query_benchmarks,
         store_benchmark,
     )
+
+    preflight_rc = _preflight_bench_args(args)
+    if preflight_rc:
+        return preflight_rc
 
     db_path = args.db or DEFAULT_DB_PATH
     init_db(db_path)
@@ -2704,6 +2818,21 @@ def main(argv: list[str] | None = None) -> int:
             "Applies to standard, --agentic-mode, --burst-mode and --code runs."
         ),
     )
+    bench_parser.add_argument(
+        "--max-tokens",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help=(
+            "Per-turn output budget for --code, --instruct and "
+            "--thinking-ablation, replacing the built-in default. The supported "
+            "way to raise the budget for a reasoning model, whose reasoning "
+            "otherwise consumes it before the answer or tool call is emitted. "
+            "Budgets a scenario sets on purpose are kept (the thinking-suite "
+            "probes, turns declaring their own budget, the coding suites). A "
+            "max_tokens key in --extra-body still wins, and overrides those too."
+        ),
+    )
     # --- code mode (dev-quality eval) ---
     bench_parser.add_argument(
         "--code",
@@ -2789,6 +2918,15 @@ def main(argv: list[str] | None = None) -> int:
         "--instruct-output",
         metavar="FILE",
         help="Write --instruct results to JSON file (legacy alias of --export FILE.json).",
+    )
+    bench_parser.add_argument(
+        "--keep-text",
+        action="store_true",
+        help=(
+            "With --instruct: also store the judged answer text of every prompt "
+            "and episode in the result (export and local run history). Off by "
+            "default: the result then holds lengths and verdicts, no model text."
+        ),
     )
     bench_parser.add_argument(
         "--instruct-scenario",
