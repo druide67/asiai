@@ -235,6 +235,11 @@ def _owned_by_splash(models: dict | None) -> bool:
     return any(e.get("owned_by") == "splash" for e in _model_entries(models))
 
 
+def _answers_any(base_url: str, routes: tuple[str, ...], kw: dict) -> bool:
+    """True when one of *routes* returns a JSON document."""
+    return any(http_get_json(f"{base_url}{route}", **kw)[0] is not None for route in routes)
+
+
 def _splash_version(base_url: str) -> str:
     """Splash has no version endpoint: read the Homebrew keg of the serving process."""
     from asiai.collectors.system import running_engine_version
@@ -266,10 +271,14 @@ def detect_engine_type(
     undetected.
 
     Detection cascade:
-      1. GET /api/version          -> Ollama, unless /v1/models says
-                                      owned_by:"mlx-serve" -> mlx-serve
+      1. GET /api/version answers  -> Ollama, unless /v1/models says
+                                      owned_by:"mlx-serve", or lists no model
+                                      while /props or /health answers
+                                      -> mlx-serve
       2. GET /v1/models responds?
          2a. x-lm-studio-version header or /lms/version -> LM Studio
+             owned_by:"mlx-serve"                       -> mlx-serve
+             owned_by:"splash"                          -> Splash
          2b. GET /health {"status":"ok"} + /props       -> llama.cpp
          2c. owned_by:"omlx" or /admin/info             -> oMLX
          2d. owned_by:"rapid-mlx"                       -> Rapid-MLX
@@ -286,12 +295,17 @@ def detect_engine_type(
 
     # 1. Ollama: unique /api/version endpoint
     data, _ = http_get_json(f"{base_url}/api/version", **_kw)
-    if data and "version" in data:
+    if isinstance(data, dict) and "version" in data:
         # mlx-serve speaks the Ollama wire too; its model list says who it is.
         models, _ = http_get_json(f"{base_url}/v1/models", **_kw)
         if _owned_by_mlx_serve(models):
             return "mlxserve", _mlx_serve_version(base_url, _kw)
-        return "ollama", data["version"]
+        # With no model listed the owner is unknown: Ollama serves neither
+        # /props nor /health, mlx-serve serves both.
+        if not _model_entries(models) and _answers_any(base_url, ("/props", "/health"), _kw):
+            return "mlxserve", _mlx_serve_version(base_url, _kw)
+        version = data["version"]
+        return "ollama", version if isinstance(version, str) else ""
 
     # 2. OpenAI-compatible: /v1/models
     data, resp_headers = http_get_json(f"{base_url}/v1/models", **_kw)

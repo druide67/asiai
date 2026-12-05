@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **`mlx-serve` and `Splash` engine adapters**: detection by the `owned_by` field of `/v1/models`, version source, `asiai doctor` check, documentation page. The default scan covers port 11234.
+- **A server answering `/api/version` with no model listed is Ollama only without `/props` and `/health`**; with either route it is detected as mlx-serve.
 - **`--max-tokens N`** (`--code`, `--instruct`, `--thinking-ablation`) replaces the generic per-turn output budget. Refused on other bench types. Exports record the budget sent as `max_tokens_default`.
 - **`--keep-text`** (`--instruct`) stores the judged text of every prompt and episode. Without it the export holds no model text.
 - **Gate `truncation`** (code and instruct): red when more than 5 % of scored tool-call turns, or of scored prompts and episodes, hit the length limit.
@@ -61,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`max_tokens_default` is the budget sent** when `--extra-body` carries `max_tokens`.
 - **The console prints `n/a`, not `None%`**, when every episode of a suite was left unplayed.
 - **A malformed `/v1/models` answer no longer breaks engine detection or the model listing.**
+- **An `/api/version` answer that is not a JSON object no longer breaks engine detection.**
 - **`other_engines_resident` never reports the process listening on the measured port**, whatever engine name the run was given.
 - **Reasoning is counted once** when an engine streams both `reasoning_content` and `reasoning` in one delta (agentic, standard, burst, code).
 - **The MCP card shows no efficiency the report refused**: its power chips come from the report averages, so a provenance refusal leaves no tok/s/W figure and no efficiency winner.

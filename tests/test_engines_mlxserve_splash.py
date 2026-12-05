@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from asiai import cli, doctor
-from asiai.engines.detect import DEFAULT_URLS, detect_engine_type
+from asiai.engines.detect import detect_engine_type
 from asiai.engines.mlxserve import MlxServeEngine
 from asiai.engines.splash import SplashEngine
 from asiai.versions import registry
@@ -40,12 +40,6 @@ def _routes(table: dict):
 
 
 # --- mlx-serve ----------------------------------------------------------------
-
-
-def test_mlxserve_identity():
-    engine = MlxServeEngine(MLX_URL)
-    assert engine.name == "mlxserve"
-    assert engine._generate_mode == "chat" and engine._model_format == "MLX"
 
 
 def test_mlxserve_version_from_props_settings():
@@ -117,11 +111,6 @@ def test_reachability_follows_the_model_route(engine_cls):
 # --- Splash -------------------------------------------------------------------
 
 
-def test_splash_identity():
-    engine = SplashEngine(SPLASH_URL)
-    assert engine.name == "splash" and engine._generate_mode == "chat"
-
-
 def test_splash_version_is_read_from_the_serving_process():
     with patch("asiai.collectors.system.running_engine_version", return_value="1.0.1") as running:
         assert SplashEngine(SPLASH_URL).version() == "1.0.1"
@@ -136,26 +125,86 @@ def test_splash_version_is_empty_when_the_process_cannot_be_read():
 # --- detection ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("payload", MALFORMED_MODELS + [{"data": ["mlx-serve", "splash"]}])
-def test_malformed_model_list_is_neither_mlxserve_nor_splash(payload):
-    table = {"/v1/models": payload}
+def _detect(table: dict, url: str = "http://localhost:9") -> tuple[str, str]:
     with (
         patch("asiai.engines.detect.http_get_json", side_effect=_routes(table)),
         patch("asiai.engines.detect.detect_port_process", return_value=""),
+        patch("urllib.request.urlopen", side_effect=OSError("no network in tests")),
     ):
-        engine, _ = detect_engine_type("http://localhost:9")
-    assert engine not in ("mlxserve", "splash")
+        return detect_engine_type(url)
 
 
-def test_another_owner_is_not_taken_for_the_new_engines():
+@pytest.mark.parametrize("payload", MALFORMED_MODELS + [{"data": ["mlx-serve", "splash"]}])
+def test_malformed_model_list_falls_back_like_any_unowned_server(payload):
+    # No answer at all is unknown; an answer naming no owner is the mlx-lm fallback.
+    expected = "unknown" if payload is None else "mlxlm"
+    assert _detect({"/v1/models": payload})[0] == expected
+
+
+def test_another_owner_keeps_its_own_engine():
     table = {"/v1/models": {"data": [{"id": "m", "owned_by": "omlx"}]}}
-    with patch("asiai.engines.detect.http_get_json", side_effect=_routes(table)):
-        engine, _ = detect_engine_type(SPLASH_URL)
-    assert engine not in ("mlxserve", "splash")
+    assert _detect(table, SPLASH_URL)[0] == "omlx"
 
 
-def test_default_scan_covers_the_mlxserve_port():
-    assert MLX_URL in DEFAULT_URLS
+@pytest.mark.parametrize("route", ["/props", "/health"])
+@pytest.mark.parametrize("models", [{"data": []}, None, {"object": "error"}])
+def test_version_route_with_an_empty_model_list_is_not_ollama(route, models):
+    table = {"/api/version": {"version": "26.11.4"}, "/v1/models": models, route: {"x": 1}}
+    assert _detect(table, MLX_URL) == ("mlxserve", "26.11.4")
+
+
+def test_ollama_with_models_is_still_ollama():
+    table = {
+        "/api/version": {"version": "0.30.0"},
+        "/v1/models": {"data": [{"id": "qwen", "owned_by": "library"}]},
+    }
+    assert _detect(table) == ("ollama", "0.30.0")
+
+
+def test_ollama_without_any_model_is_still_ollama():
+    table = {"/api/version": {"version": "0.30.0"}, "/v1/models": {"data": []}}
+    assert _detect(table) == ("ollama", "0.30.0")
+
+
+def test_ollama_with_models_is_not_probed_on_other_routes():
+    asked: list[str] = []
+    table = {
+        "/api/version": {"version": "0.30.0"},
+        "/v1/models": {"data": [{"id": "qwen", "owned_by": "library"}]},
+        "/props": {"x": 1},
+    }
+    routes = _routes(table)
+
+    def recording(url, **kwargs):
+        asked.append(url.removeprefix("http://localhost:9"))
+        return routes(url, **kwargs)
+
+    with patch("asiai.engines.detect.http_get_json", side_effect=recording):
+        assert detect_engine_type("http://localhost:9")[0] == "ollama"
+    assert asked == ["/api/version", "/v1/models"]
+
+
+@pytest.mark.parametrize("answer", ["version 1.2.3", ["version"], 3, {"version": 7}])
+def test_version_route_answering_something_else_than_an_object_does_not_raise(answer):
+    engine, version = _detect({"/api/version": answer})
+    assert isinstance(version, str)
+    assert engine == ("ollama" if isinstance(answer, dict) else "unknown")
+
+
+def test_default_scan_finds_a_server_on_the_mlxserve_port():
+    from asiai.engines import detect
+
+    def only_mlxserve(url):
+        return ("mlxserve", "1.0") if url == MLX_URL else ("unknown", "")
+
+    with (
+        patch("asiai.engines.detect._detect_with_config_auth", side_effect=only_mlxserve),
+        patch("asiai.engines.detect.discover_via_processes", return_value=[]),
+        patch("asiai.engines.config.get_known_urls", return_value=[]),
+        patch("asiai.engines.config.upsert_engine"),
+        patch("asiai.engines.config.prune_stale"),
+    ):
+        assert detect.detect_engines() == [(MLX_URL, "mlxserve", "1.0")]
 
 
 @pytest.mark.parametrize(
@@ -167,6 +216,7 @@ def test_detected_name_maps_to_its_adapter(name, engine_cls):
     ):
         engines = cli._discover_engines(["http://localhost:9"])
     assert len(engines) == 1 and isinstance(engines[0], engine_cls)
+    assert engines[0].name == name
 
 
 # --- version registry ---------------------------------------------------------
@@ -221,3 +271,13 @@ def test_doctor_shows_the_version_when_the_server_reports_one():
     assert "v1.2.3" in _doctor(doctor._check_mlxserve, installed=True, models=models).message
     models = {"data": [{"id": "m", "owned_by": "splash"}]}
     assert _doctor(doctor._check_splash, installed=True, models=models).message.startswith("1 ")
+
+
+def test_doctor_install_hint_runs_every_step_of_the_documented_setup():
+    from pathlib import Path
+
+    page = Path(__file__).resolve().parents[1] / "docs" / "engines" / "mlxserve.md"
+    steps = [ln for ln in page.read_text().splitlines() if ln.startswith("brew ")]
+    assert len(steps) == 3
+    fix = _doctor(doctor._check_mlxserve, installed=False, models=None).fix
+    assert fix == " && ".join(steps)

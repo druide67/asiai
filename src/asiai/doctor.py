@@ -576,7 +576,8 @@ def _check_mlxserve() -> CheckResult:
         "http://localhost:11234",
         _owned_by_mlx_serve,
         lambda url: _mlx_serve_version(url, {}),
-        "brew tap ddalcu/mlx-serve https://github.com/ddalcu/mlx-serve && brew install mlx-serve",
+        "brew tap ddalcu/mlx-serve https://github.com/ddalcu/mlx-serve"
+        " && brew trust ddalcu/mlx-serve && brew install mlx-serve",
         "mlx-serve serve",
     )
 

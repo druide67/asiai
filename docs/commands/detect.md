@@ -47,7 +47,8 @@ Scans default ports plus an extended range:
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm or llama.cpp |
-| 8000-8009 | oMLX or vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx or Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Layer 3: Process detection (fallback)
