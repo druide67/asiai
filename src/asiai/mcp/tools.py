@@ -422,7 +422,7 @@ async def run_benchmark(
         )
 
         first_result = bench_run.results[0]
-        eng_vers, pw_data, eng_quants = extract_card_metadata(bench_run.results)
+        eng_vers, pw_data, eng_quants = extract_card_metadata(bench_run.results, report)
         svg = generate_card_svg(
             report,
             hw_chip=first_result.get("hw_chip", ""),

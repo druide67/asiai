@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A malformed `/v1/models` answer no longer breaks engine detection or the model listing.**
 - **`other_engines_resident` never reports the process listening on the measured port**, whatever engine name the run was given.
 - **Reasoning is counted once** when an engine streams both `reasoning_content` and `reasoning` in one delta (agentic, standard, burst, code).
+- **The MCP card shows no efficiency the report refused**: its power chips come from the report averages, so a provenance refusal leaves no tok/s/W figure and no efficiency winner.
 - **No per-token or per-watt average survives a provenance refusal**: `avg_energy_per_token_j`, `avg_tok_s_per_soc_watt` and `avg_tok_per_sec_per_watt` are dropped with the `energy` block.
 
 ## [1.34.0](https://github.com/druide67/asiai/compare/v1.33.0...v1.34.0) — 2026-09-15

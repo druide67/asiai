@@ -622,18 +622,22 @@ def get_share_url(submission_id: str) -> str:
 
 def extract_card_metadata(
     raw_results: list[dict],
+    report: dict[str, Any],
 ) -> tuple[dict[str, str], dict[str, dict], dict[str, str]]:
     """Extract engine versions, power data, and per-engine quants.
+
+    Power comes from the averages of the export built from *report*, so a
+    figure the report refused never reaches the card.
 
     Returns:
         (engine_versions, power_data, engine_quants) dicts keyed by engine name.
         ``avg_watts`` and ``avg_eff`` are the GPU rail alone; ``avg_soc_watts``
         and ``avg_soc_eff`` are present when SoC power was measured.
     """
+    from asiai.benchmark.reporter import build_export_payload
+
     engine_versions: dict[str, str] = {}
     engine_quants: dict[str, str] = {}
-    power_by_engine: dict[str, list[dict]] = {}
-    soc_by_engine: dict[str, list[dict]] = {}
 
     for r in raw_results:
         eng = r.get("engine", "")
@@ -645,30 +649,29 @@ def extract_card_metadata(
             quant = r.get("model_quantization", "")
             if quant:
                 engine_quants[eng] = quant
-        watts = r.get("power_watts", 0)
-        eff = r.get("tok_per_sec_per_watt", 0)
-        if watts > 0:
-            power_by_engine.setdefault(eng, []).append({"watts": watts, "eff": eff})
-        soc_watts = r.get("soc_watts", 0) or 0
-        if soc_watts > 0:
-            soc_by_engine.setdefault(eng, []).append(
-                {"watts": soc_watts, "eff": r.get("tok_s_per_soc_watt", 0) or 0}
-            )
+
+    slots_by_engine: dict[str, list[dict]] = {}
+    exported = build_export_payload(raw_results, report)["benchmark"]["engines"]
+    for slot in exported.values():
+        if slot.get("engine"):
+            slots_by_engine.setdefault(slot["engine"], []).append(slot)
+
+    def _mean(slots: list[dict], key: str, digits: int) -> float:
+        # An efficiency missing from one slot of an engine is missing for it.
+        vals = [s.get(key, 0) or 0 for s in slots]
+        return round(sum(vals) / len(vals), digits) if all(v > 0 for v in vals) else 0.0
 
     power_data: dict[str, dict] = {}
-    for eng, vals in power_by_engine.items():
-        avg_w = sum(v["watts"] for v in vals) / len(vals)
-        eff_vals = [v["eff"] for v in vals if v["eff"] > 0]
-        avg_eff = sum(eff_vals) / len(eff_vals) if eff_vals else 0.0
-        power_data[eng] = {
-            "avg_watts": round(avg_w, 1),
-            "avg_eff": round(avg_eff, 2),
-        }
-    for eng, vals in soc_by_engine.items():
-        eff_vals = [v["eff"] for v in vals if v["eff"] > 0]
-        entry = power_data.setdefault(eng, {"avg_watts": 0.0, "avg_eff": 0.0})
-        entry["avg_soc_watts"] = round(sum(v["watts"] for v in vals) / len(vals), 1)
-        entry["avg_soc_eff"] = round(sum(eff_vals) / len(eff_vals), 2) if eff_vals else 0.0
+    for eng, slots in slots_by_engine.items():
+        watts = _mean(slots, "avg_power_watts", 1)
+        soc_watts = _mean(slots, "avg_soc_watts", 1)
+        if watts <= 0 and soc_watts <= 0:
+            continue
+        entry = {"avg_watts": watts, "avg_eff": _mean(slots, "avg_tok_per_sec_per_watt", 2)}
+        if soc_watts > 0:
+            entry["avg_soc_watts"] = soc_watts
+            entry["avg_soc_eff"] = _mean(slots, "avg_tok_s_per_soc_watt", 2)
+        power_data[eng] = entry
 
     return engine_versions, power_data, engine_quants
 
