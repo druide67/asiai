@@ -892,6 +892,7 @@ CODE_GATE_NAMES: frozenset[str] = frozenset(
 )
 INSTRUCT_TRUNCATION_MAX_PCT = CODE_TRUNCATION_MAX_PCT
 INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"truncation", "not_run"})
+THINKING_ABLATION_GATE_NAMES: frozenset[str] = frozenset({"not_run"})
 # Counts a block carries next to its percentages, shown as metrics.
 _COUNT_METRICS: tuple[tuple[str, str], ...] = (
     ("turns_not_run", "turns not run"),
@@ -1248,7 +1249,8 @@ def from_instruct(payload: dict) -> BenchResult:
 
 def from_thinking_ablation(payload: dict) -> BenchResult:
     subjects: list[Subject] = []
-    for cell in payload.get("cells") or []:
+    cells = payload.get("cells") or []
+    for cell in cells:
         if not isinstance(cell, dict):
             continue
         n_turns = int(cell.get("turns") or 0)
@@ -1274,6 +1276,7 @@ def from_thinking_ablation(payload: dict) -> BenchResult:
                 _num(cell.get("reasoning_chars_mean")),
                 direction="neutral",
             ),
+            *_count_metrics(cell),
         ]
         subjects.append(
             Subject(
@@ -1290,7 +1293,7 @@ def from_thinking_ablation(payload: dict) -> BenchResult:
         subjects=subjects,
         winner=None,
         conditions={**_base_conditions(payload), "load": _fmt(payload.get("load"))},
-        gates=[],
+        gates=[g for g in (_not_run_gate(dict(enumerate(cells))),) if g is not None],
         provenance=_provenance(payload),
         headline=_headline_metric("thinking-ablation", payload),
         raw=payload,
@@ -1325,8 +1328,8 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
     "burst": BURST_GATE_NAMES,
     "code": CODE_GATE_NAMES,
     "instruct": INSTRUCT_GATE_NAMES,
-    # thinking-ablation emits none. The CLI also accepts any name a finished
-    # result actually emitted.
+    "thinking-ablation": THINKING_ABLATION_GATE_NAMES,
+    # The CLI also accepts any name a finished result actually emitted.
     "agentic": frozenset(
         {
             "early_stop",

@@ -16,7 +16,11 @@ tokens at turn N. Crucially the history is rebuilt WITH ``reasoning_content`` so
 ``preserve_thinking`` has a real effect — the template keeps or strips it per the
 flag (without this, preserve ON vs OFF would be a no-op and the numbers identical).
 
-JSON-only (schema ``thinking-ablation-v1``); no DB write.
+A conversation stops on a tool call that cannot be replayed as history: the
+turns left unplayed are counted in ``turns_not_run`` and ``pct_clean`` covers
+the turns played only.
+
+JSON-only (schema ``thinking-ablation-v2``); no DB write.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ from asiai.benchmark.code_eval_scenarios import (
 from asiai.benchmark.output_gates import score_toolcall_turn
 from asiai.collectors.system import collect_run_metadata
 
-SCHEMA_VERSION = "thinking-ablation-v1"
+SCHEMA_VERSION = "thinking-ablation-v2"
 
 # enable_thinking / preserve_thinking per cell (preserve None = not sent: moot when
 # no reasoning is generated).

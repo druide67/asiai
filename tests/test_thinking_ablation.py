@@ -68,7 +68,7 @@ class TestRun:
 
     def test_three_cells_with_metrics(self):
         out = self._run()
-        assert out["schema_version"] == "thinking-ablation-v1"
+        assert out["schema_version"] == "thinking-ablation-v2"
         cells = {c["config"]: c for c in out["cells"]}
         assert set(cells) == {"enable-off", "enable-on-preserve-on", "enable-on-preserve-off"}
         for c in cells.values():
@@ -124,7 +124,7 @@ class TestRun:
         ):
             run_thinking_ablation("u", "e", "m", out_path=str(tmp_path / "a.json"))
         saved = json.loads((tmp_path / "a.json").read_text())
-        assert saved["schema_version"] == "thinking-ablation-v1"
+        assert saved["schema_version"] == "thinking-ablation-v2"
         assert len(saved["cells"]) == 3
 
 
@@ -179,3 +179,57 @@ class TestOutputBudget:
         out, budgets = self._run(max_tokens=4096)
         assert budgets == {4096}
         assert out["max_tokens_default"] == 4096
+
+
+class TestNotRunGate:
+    """A stopped conversation fails ``not_run``; a full one passes it."""
+
+    def _result(self, cut: bool):
+        calls = {"n": 0}
+
+        def responder(base_url, model, messages, **kw):
+            calls["n"] += 1
+            res = _responder(base_url, model, messages, **kw)
+            if cut and calls["n"] == 2:
+                res.tool_calls = [{**_tc(), "arguments_raw": '{"pattern":"x'}]
+                res.finish_reason = "length"
+            return res
+
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=responder),
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            return run_thinking_ablation("u", "e", "m")
+
+    def _gate_rc(self, payload):
+        import argparse
+
+        from asiai.cli import _gate_exit_code
+
+        args = argparse.Namespace(export=None, fail_on_gate="not_run")
+        return _gate_exit_code(args, "thinking-ablation", payload)
+
+    def test_stopped_conversation_fails_the_gate_and_exits_2(self):
+        from asiai.benchmark.result_model import build_result
+
+        payload = self._result(cut=True)
+        gates = {g.name: g for g in build_result("thinking-ablation", payload).gates}
+        assert gates["not_run"].passed is False
+        assert f"{len(ABLATION_TOOLCALL_TURNS) - 2} turns" in gates["not_run"].detail
+        assert self._gate_rc(payload) == 2
+
+    def test_full_run_passes_the_gate_and_exits_0(self):
+        from asiai.benchmark.result_model import DOCUMENTED_GATES, build_result
+
+        payload = self._result(cut=False)
+        gates = build_result("thinking-ablation", payload).gates
+        assert [(g.name, g.passed) for g in gates] == [("not_run", True)]
+        assert {g.name for g in gates} == DOCUMENTED_GATES["thinking-ablation"]
+        assert self._gate_rc(payload) == 0
+
+    def test_stopped_config_shows_its_unplayed_turns_as_a_metric(self):
+        from asiai.benchmark.result_model import build_result
+
+        subject = build_result("thinking-ablation", self._result(cut=True)).subjects[0]
+        not_run = {m.key: m.value for m in subject.metrics}["turns_not_run"]
+        assert not_run == len(ABLATION_TOOLCALL_TURNS) - 2

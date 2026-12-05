@@ -980,6 +980,7 @@ def test_every_documented_gate_passes_the_early_check():
         "instruct": "instruct",
         "language": "language",
         "standard": None,
+        "thinking-ablation": "thinking_ablation",
     }
     for bench_type, names in DOCUMENTED_GATES.items():
         ns = argparse.Namespace(fail_on_gate=",".join(sorted(names)))

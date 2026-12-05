@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
 - **To keep the earlier behaviour, name the gates**: `--fail-on-gate output_validity,thinking` enforces those two only. Other failed gates are still printed, and the exit code stays 0.
 - **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation` and `not_run`, where 1.34.0 emitted none.
+- **`asiai bench --thinking-ablation --fail-on-gate` now has a gate to enforce**: `not_run`, where 1.34.0 emitted none.
 
 ### Added
 
@@ -20,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`--keep-text`** (`--instruct`) stores the judged text of every prompt and episode. Without it the export holds no model text.
 - **Gate `truncation`** (code and instruct): red when more than 5 % of scored tool-call turns, or of scored prompts and episodes, hit the length limit.
 - **Gate `request_errors`** (code): red when a scored tool-call turn ended in a request error. Suites report `count_request_errors`.
-- **Gate `not_run`** (code and instruct): red when a planned turn or episode was not played.
+- **Gate `not_run`** (code, instruct and thinking-ablation): red when a planned turn or episode was not played.
 - **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or share no prompt.
 - **Gate `determinism`** (agentic and standard): red when runs of one prompt at temperature 0 return different outputs. Not emitted when no pair was compared.
 - **Thinking status `unseparated`** (agentic): the engine streams reasoning inside the answer, so the `thinking` gate fails. It applies to mlx-serve on requests without tools; `--fail-on-gate thinking` cannot pass there.
@@ -34,8 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **Agentic schema `agentic-v6`: one session per repetition.** A session line heads every system message: prompts grow by a few tokens, repetitions 2 to N start cold. `cold_warm_repeats` is gone.
-- **A conversation stops on an unusable tool call** (arguments that are not a JSON object). Later turns or episodes are counted as `turns_not_run` or `episodes_not_run` and enter no percentage.
+- **A conversation stops on an unusable tool call** (arguments that are not a JSON object) in the code, instruct and thinking-ablation benches. Later turns or episodes are counted as `turns_not_run` or `episodes_not_run` and enter no percentage.
 - **Code dataset `code-v3`**: stopped conversations change the denominators, so figures are not comparable with `code-v2`.
+- **Thinking-ablation schema `thinking-ablation-v2`**: `pct_clean` covers the turns played only, so figures are not comparable with `thinking-ablation-v1`.
 - **Instruct dataset `instruct-v2`**: an empty answer fails every instruction, and `number_sections` counts headings of the named level only (`##` by default). Scores are not comparable with `instruct-v1`.
 - **An empty answer is not honest and preserves no constraint** in `honesty-audit` and `constraint-preservation`; 1.34.0 passed both.
 - **`--fail-on-gate` names are checked before the bench runs**: a name the bench type cannot emit exits with code 2 and measures nothing.

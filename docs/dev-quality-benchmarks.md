@@ -80,7 +80,10 @@ the trade-off that decides the production setting:
 Per config it reports tool-call quality, latency per turn, and prompt (context)
 tokens at turn N. The history is rebuilt *with* `reasoning_content` so
 `preserve_thinking` has a real effect (without that, preserve on vs off would be
-a no-op). Schema `thinking-ablation-v1`; takes a single `--url` target.
+a no-op). Schema `thinking-ablation-v2`: a config whose conversation stopped
+reports `turns_not_run`, and its `pct_clean` covers the turns played only, so
+figures are not comparable with `thinking-ablation-v1`. Takes a single `--url`
+target.
 
 All four modes are JSON-only and compare across models by diffing the output.
 
@@ -99,7 +102,8 @@ comparable.
 **Stopped conversations.** A tool call whose arguments are not a JSON object,
 usually cut by the length limit, cannot be sent back as history. The turn is
 scored, the conversation stops there, and the turns or episodes left unplayed
-are counted (`turns_not_run`, `episodes_not_run`) and enter no percentage.
+are counted (`turns_not_run`, `episodes_not_run`) and enter no percentage. This
+applies to the code, instruct and thinking-ablation benches.
 
 **Gates of the code bench.**
 
@@ -116,6 +120,12 @@ are counted (`turns_not_run`, `episodes_not_run`) and enter no percentage.
 |------|-----------|-----------|
 | `truncation` | a scored prompt or episode had a turn cut by the length limit | more than 5 % |
 | `not_run` | a planned episode was not played | more than 0 |
+
+**Gate of the thinking-ablation bench.**
+
+| Gate | Fails when | Threshold |
+|------|-----------|-----------|
+| `not_run` | a planned turn of a config was not played | more than 0 |
 
 Failed gates are printed after every run. `--fail-on-gate` turns them into exit
 code 2, for all gates or for a comma-separated list.
