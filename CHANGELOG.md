@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **An empty answer is not honest and preserves no constraint** in `honesty-audit` and `constraint-preservation`; 1.34.0 passed both.
 - **`--fail-on-gate` names are checked before the bench runs**: a name the bench type cannot emit exits with code 2 and measures nothing.
 - **Power is read on macOS 27.2**, whose energy rails are named per instance. A required rail that counted no energy is absent: no SoC figure is published from it.
-- **The share card names the power rail** (`SoC` or `GPU`) and highlights an efficiency winner only when both engines were measured on SoC power.
+- **The MCP card (`run_benchmark` with `card`) names the power rail** (`SoC` or `GPU`) and highlights an efficiency winner only when both engines were measured on SoC power.
 - **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX, oMLX and Rapid-MLX: its Homebrew keg, or its virtualenv when the package predates the process.
 - **llama.cpp and MTPLX no longer report the installed formula.** llama.cpp shows the `build_info` of `/props` (`b1-b019be0`, not `1.0.0`); both report nothing when the serving process cannot be read.
 
