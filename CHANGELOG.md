@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **Agentic schema `agentic-v6`: one session per repetition.** A session line heads every system message: prompts grow by a few tokens, repetitions 2 to N start cold. `cold_warm_repeats` is gone.
-- **A conversation stops on an unusable tool call** (arguments that are not a JSON object) in the code, instruct and thinking-ablation benches. Later turns or episodes are counted as `turns_not_run` or `episodes_not_run` and enter no percentage.
+- **A conversation stops on an unusable tool call** (code, instruct, thinking-ablation): arguments that are not a JSON object. Later turns or episodes count as `turns_not_run` or `episodes_not_run`, outside every percentage.
 - **Code dataset `code-v3`**: stopped conversations change the denominators, so figures are not comparable with `code-v2`.
 - **Thinking-ablation schema `thinking-ablation-v2`**: `pct_clean` covers the turns played only, so figures are not comparable with `thinking-ablation-v1`.
 - **Instruct dataset `instruct-v2`**: an empty answer fails every instruction, and `number_sections` counts headings of the named level only (`##` by default). Scores are not comparable with `instruct-v1`.
