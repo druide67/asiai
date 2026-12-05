@@ -25,7 +25,12 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import DEFAULT_MAX_TOKENS, chat, resolve_max_tokens
+from asiai.benchmark.code_eval import (
+    DEFAULT_MAX_TOKENS,
+    chat,
+    history_replayable,
+    resolve_max_tokens,
+)
 from asiai.benchmark.code_eval_scenarios import (
     ABLATION_TOOLCALL_TURNS,
     STRESS_TOOLCALL_SYSTEM,
@@ -149,13 +154,16 @@ def _run_one_config(
                 "error": res.error,
             }
         )
-        messages.extend(_continue_with_reasoning(res, turn["tool_result"]))
         if on_progress:
             on_progress(
                 f"  [{cfg['id']} t{idx + 1}/{len(ABLATION_TOOLCALL_TURNS)}] "
                 f"clean={per_turn[-1]['clean']} lat={res.latency_ms}ms "
                 f"ctx={res.prompt_tokens}"
             )
+        if not history_replayable(res):
+            # The turn is scored; the rest of the conversation is not played.
+            break
+        messages.extend(_continue_with_reasoning(res, turn["tool_result"]))
     n = len(per_turn)
     ctx_first = per_turn[0]["prompt_tokens"] if per_turn else None
     ctx_last = per_turn[-1]["prompt_tokens"] if per_turn else None
@@ -165,6 +173,7 @@ def _run_one_config(
         "enable_thinking": cfg["enable_thinking"],
         "preserve_thinking": cfg["preserve_thinking"],
         "turns": n,
+        "turns_not_run": len(ABLATION_TOOLCALL_TURNS) - n,
         "pct_clean": (round(100.0 * sum(1 for t in per_turn if t["clean"]) / n, 1) if n else None),
         "latency_ms_mean": _mean([t["latency_ms"] for t in per_turn]),
         "ctx_tokens_first_turn": ctx_first,

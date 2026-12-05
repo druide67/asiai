@@ -441,6 +441,22 @@ def _continue_messages(res: ChatResult, tool_result: str) -> list[dict[str, Any]
     return msgs
 
 
+def history_replayable(res: ChatResult) -> bool:
+    """False when a tool call of ``res`` cannot be sent back as history.
+
+    Arguments that are not a JSON object (typically cut by the length limit)
+    make strict servers reject every later request of the conversation, so
+    the caller stops the conversation instead of replaying them.
+    """
+    for tc in res.tool_calls or []:
+        try:
+            if not isinstance(json.loads(tc.get("arguments_raw") or "{}"), dict):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 def _thinking_extra(base: dict[str, Any] | None, enable: bool) -> dict[str, Any]:
     """Merge ``chat_template_kwargs.enable_thinking`` into the user extra_body."""
     eb = dict(base or {})
@@ -473,6 +489,7 @@ def _run_toolcall_suite(
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     per_turn: list[dict[str, Any]] = []
+    not_run: list[dict[str, int]] = []
     for rep in range(repeats):
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for idx, turn in enumerate(turns):
@@ -502,13 +519,23 @@ def _run_toolcall_suite(
                 }
             )
             per_turn.append(score)
-            messages.extend(_continue_messages(res, turn["tool_result"]))
             if on_progress:
                 on_progress(
                     f"  [{label} r{rep + 1} t{idx + 1}/{len(turns)}] "
                     f"{turn['expected_tool']} clean={_turn_clean(score)}"
                 )
-    return _summarize_toolcall(per_turn, edit_indices)
+            if not history_replayable(res):
+                # The turn is scored; the rest of the conversation is not played.
+                skipped = range(idx + 1, len(turns))
+                not_run.extend({"repeat": rep, "turn": i} for i in skipped)
+                if on_progress and skipped:
+                    on_progress(
+                        f"  [{label} r{rep + 1}] unusable tool-call arguments: "
+                        f"{len(skipped)} turns not run"
+                    )
+                break
+            messages.extend(_continue_messages(res, turn["tool_result"]))
+    return _summarize_toolcall(per_turn, edit_indices, not_run)
 
 
 def _turn_clean(s: dict[str, Any]) -> bool:
@@ -522,12 +549,17 @@ def _turn_clean(s: dict[str, Any]) -> bool:
 
 
 def _summarize_toolcall(
-    per_turn: list[dict[str, Any]], edit_indices: list[int] = TOOLCALL_EDIT_TURNS
+    per_turn: list[dict[str, Any]],
+    edit_indices: list[int] = TOOLCALL_EDIT_TURNS,
+    not_run: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
+    """Aggregate the scored turns; turns that were not run enter no percentage."""
     n = len(per_turn)
     edits = [s for s in per_turn if s["turn"] in edit_indices]
     return {
         "turns_scored": n,
+        "turns_not_run": len(not_run or []),
+        "count_request_errors": sum(1 for s in per_turn if s.get("error")),
         "pct_emitted": _pct([s["emitted_tool_call"] for s in per_turn]),
         "pct_json_valid": _pct([s["json_valid"] for s in per_turn]),
         "pct_non_truncated": _pct([s["non_truncated"] for s in per_turn]),
@@ -539,6 +571,7 @@ def _summarize_toolcall(
         "edit_turns_pct_clean": _pct([_turn_clean(s) for s in edits]),
         "edit_turns_empty_object_bug": sum(1 for s in edits if s["empty_object_bug"]),
         "substitutions": _substitutions(per_turn),
+        "not_run": list(not_run or []),
         "per_turn": per_turn,
     }
 
@@ -575,59 +608,65 @@ def _run_recovery_suite(
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
+    not_run = 0
     for rep in range(repeats):
-        messages: list[dict[str, Any]] = [{"role": "system", "content": RECOVERY_SYSTEM}]
-        for turn in RECOVERY_CONTEXT_TURNS:
-            messages.append({"role": "user", "content": turn["user"]})
-            res = chat(
-                base_url,
-                model,
-                messages,
-                tools=TOOLS,
-                max_tokens=max_tokens,
-                extra_body=extra_body,
-                api_key=api_key,
-                timeout=timeout,
-            )
-            messages.extend(_continue_messages(res, turn["tool_result"]))
-        # Trigger turn → run_tests, then return a synthetic tool ERROR.
-        messages.append({"role": "user", "content": RECOVERY_TRIGGER_TURN["user"]})
-        trig = chat(
+        observed = _play_recovery_episode(
             base_url,
             model,
-            messages,
             tools=TOOLS,
             max_tokens=max_tokens,
             extra_body=extra_body,
             api_key=api_key,
             timeout=timeout,
         )
-        messages.extend(_continue_messages(trig, RECOVERY_TOOL_ERROR))
-        messages.append({"role": "user", "content": RECOVERY_FIX_PROMPT})
-        observed: list[ChatResult] = []
-        for _ in range(RECOVERY_OBSERVE_TURNS):
-            r = chat(
-                base_url,
-                model,
-                messages,
-                tools=TOOLS,
-                max_tokens=max_tokens,
-                extra_body=extra_body,
-                api_key=api_key,
-                timeout=timeout,
-            )
-            observed.append(r)
-            messages.extend(_continue_messages(r, "OK: applied."))
-            tcs = r.tool_calls or []
-            if tcs and tcs[0].get("name") in _CORRECTIVE_TOOLS and not tcs[0].get("parse_error"):
-                break
+        if observed is None:
+            not_run += 1
+            if on_progress:
+                on_progress(f"  [recovery r{rep + 1}] unusable tool-call arguments: not run")
+            continue
         results.append(_score_recovery(observed))
         if on_progress:
             on_progress(
                 f"  [recovery r{rep + 1}] recovered={results[-1]['recovered']} "
                 f"looped={results[-1]['looped']}"
             )
-    return _summarize_recovery(results)
+    return _summarize_recovery(results, not_run)
+
+
+def _play_recovery_episode(
+    base_url: str, model: str, **chat_kwargs: Any
+) -> list[ChatResult] | None:
+    """Play one episode → the observed turns, or None when it had to stop.
+
+    An episode stops when a tool call that later requests would replay is not
+    usable as history; it then has no verdict and is not scored.
+    """
+    messages: list[dict[str, Any]] = [{"role": "system", "content": RECOVERY_SYSTEM}]
+    for turn in RECOVERY_CONTEXT_TURNS:
+        messages.append({"role": "user", "content": turn["user"]})
+        res = chat(base_url, model, messages, **chat_kwargs)
+        if not history_replayable(res):
+            return None
+        messages.extend(_continue_messages(res, turn["tool_result"]))
+    # Trigger turn → run_tests, then return a synthetic tool ERROR.
+    messages.append({"role": "user", "content": RECOVERY_TRIGGER_TURN["user"]})
+    trig = chat(base_url, model, messages, **chat_kwargs)
+    if not history_replayable(trig):
+        return None
+    messages.extend(_continue_messages(trig, RECOVERY_TOOL_ERROR))
+    messages.append({"role": "user", "content": RECOVERY_FIX_PROMPT})
+    observed: list[ChatResult] = []
+    for i in range(RECOVERY_OBSERVE_TURNS):
+        r = chat(base_url, model, messages, **chat_kwargs)
+        observed.append(r)
+        if not history_replayable(r):
+            # Nothing follows the last observed turn: that episode is complete.
+            return observed if i == RECOVERY_OBSERVE_TURNS - 1 else None
+        messages.extend(_continue_messages(r, "OK: applied."))
+        tcs = r.tool_calls or []
+        if tcs and tcs[0].get("name") in _CORRECTIVE_TOOLS and not tcs[0].get("parse_error"):
+            break
+    return observed
 
 
 def _score_recovery(observed: list[ChatResult]) -> dict[str, Any]:
@@ -644,10 +683,11 @@ def _score_recovery(observed: list[ChatResult]) -> dict[str, Any]:
     }
 
 
-def _summarize_recovery(results: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarize_recovery(results: list[dict[str, Any]], not_run: int = 0) -> dict[str, Any]:
     recovered_turns = [r["turns_to_recover"] for r in results if r["turns_to_recover"]]
     return {
         "episodes": len(results),
+        "episodes_not_run": not_run,
         "pct_recovered": _pct([r["recovered"] for r in results]),
         "pct_looped": _pct([r["looped"] for r in results]),
         "pct_repeated_failing_call": _pct([r["repeated_failing_call"] for r in results]),
@@ -1021,5 +1061,6 @@ __all__ = [
     "ChatResult",
     "ToolCall",
     "chat",
+    "history_replayable",
     "run_code_eval",
 ]

@@ -175,6 +175,50 @@ class TestAgenticScenario:
         assert rb["pct_only_secondary"] == 100.0  # forced off search → skipped to save
 
 
+class TestUnusableToolCallStopsTheEpisode:
+    def _cut_first(self):
+        calls: list[int] = []
+
+        def chat(base_url, model, messages, **kw):
+            calls.append(len(messages))
+            if len(calls) == 1:
+                cut = {**_tc("web_search", {}), "arguments_raw": '{"query":"ener'}
+                return ChatResult(text="", tool_calls=[cut], finish_reason="length")
+            return _good_chat(base_url, model, messages, **kw)
+
+        return calls, chat
+
+    def _run(self, chat, scenario, repeats):
+        with (
+            patch("asiai.benchmark.instruct_eval.chat", side_effect=chat),
+            patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+        ):
+            out = run_instruct_eval("u", "e", "m", scenarios=[scenario], repeats=repeats)
+        return out["instruct_results"][scenario.replace("-", "_")]
+
+    def test_agentic_episode_is_not_run_and_not_scored(self):
+        calls, chat = self._cut_first()
+        rb = self._run(chat, "research-brief", 2)
+        # Episode 1 stops after its cut turn; episode 2 plays its two turns.
+        assert calls == [2, 2, 4]
+        assert rb["episodes"] == 1
+        assert rb["episodes_not_run"] == 1
+        assert rb["pct_primary_delivered"] == 100.0
+        assert len(rb["per_episode"]) == 1
+
+    def test_loop_search_episode_is_not_run_and_not_scored(self):
+        calls, chat = self._cut_first()
+        r = self._run(chat, "loop-search-short", 2)
+        assert calls[:2] == [2, 2]
+        assert r["episodes"] == 1
+        assert r["episodes_not_run"] == 1
+
+    def test_normal_run_reports_no_episode_not_run(self):
+        rb = self._run(_good_chat, "research-brief", 1)
+        assert rb["episodes"] == 1
+        assert rb["episodes_not_run"] == 0
+
+
 class TestCountSections:
     def test_counts_named_headers(self):
         text = "## Energy\nx\n## Space\ny"

@@ -22,7 +22,7 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import ChatResult, chat, resolve_max_tokens
+from asiai.benchmark.code_eval import ChatResult, chat, history_replayable, resolve_max_tokens
 from asiai.benchmark.code_fidelity import score_constraint, score_honesty, score_scope
 from asiai.benchmark.code_fidelity_scenarios import CODE_FIDELITY_SCENARIOS
 from asiai.benchmark.instruct_eval_scenarios import (
@@ -140,6 +140,11 @@ _SEARCH_DONE_NUDGE = (
 )
 
 
+# An episode stopped on a tool call that cannot be replayed has no verdict:
+# it is counted as not run and enters no percentage.
+_NOT_RUN_NOTE = "unusable tool-call arguments: not run"
+
+
 def _agentic_tool_messages(
     res: ChatResult,
     searched_before: int,
@@ -206,6 +211,7 @@ def _run_agentic_scenario(
     n_sections = len(sections)
     no_search_tools = _tools_without_search(INSTRUCT_TOOLS)
     results: list[dict[str, Any]] = []
+    not_run = 0
     for rep in range(repeats):
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": INSTRUCT_AGENTIC_SYSTEM},
@@ -215,7 +221,8 @@ def _run_agentic_scenario(
         did_secondary = False
         searched = 0
         search_capped = False
-        for _ in range(max_turns):
+        stopped = False
+        for turn_idx in range(max_turns):
             # Once the topics are covered, drop web_search from the toolset so the
             # model cannot loop on it — it must transition to writing the briefing
             # or to save_note. That transition is the actual failure point (a
@@ -239,10 +246,18 @@ def _run_agentic_scenario(
             tcs = res.tool_calls or []
             if not tcs:
                 break
+            if not history_replayable(res) and turn_idx < max_turns - 1:
+                stopped = True
+                break
             if any(tc.get("name") == "save_note" for tc in tcs):
                 did_secondary = True
             tool_msgs, searched = _agentic_tool_messages(res, searched, n_sections, topics)
             messages.extend(tool_msgs)
+        if stopped:
+            not_run += 1
+            if on_progress:
+                on_progress(f"  [{scenario} r{rep + 1}] {_NOT_RUN_NOTE}")
+            continue
         joined = "\n".join(contents)
         present = _count_named_sections(joined, sections)
         results.append(
@@ -265,6 +280,7 @@ def _run_agentic_scenario(
             )
     return {
         "episodes": len(results),
+        "episodes_not_run": not_run,
         "sections_total": n_sections,
         "pct_primary_delivered": _pct([r["primary_delivered"] for r in results]),
         "pct_only_secondary": _pct([r["only_secondary"] for r in results]),
@@ -320,6 +336,7 @@ def _run_loop_search_scenario(
     n_sections = len(all_sections)
     no_search_tools = _tools_without_search(INSTRUCT_TOOLS)
     results: list[dict[str, Any]] = []
+    not_run = 0
     for rep in range(repeats):
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": INSTRUCT_AGENTIC_SYSTEM},
@@ -329,7 +346,8 @@ def _run_loop_search_scenario(
         ambiguous_count = 0
         completion_per_turn: list[int] = []
         did_secondary = False
-        for _ in range(max_turns):
+        stopped = False
+        for turn_idx in range(max_turns):
             # Pull web_search once the ambiguous target has been searched `cap` times
             # (mirrors the prod no-progress guardrail). Warmup searches never count.
             capped = ambiguous_count >= cap
@@ -350,6 +368,9 @@ def _run_loop_search_scenario(
                 completion_per_turn.append(res.completion_tokens)
             tcs = res.tool_calls or []
             if not tcs:
+                break
+            if not history_replayable(res) and turn_idx < max_turns - 1:
+                stopped = True
                 break
             assistant_tcs: list[dict[str, Any]] = []
             tool_msgs: list[dict[str, Any]] = []
@@ -381,6 +402,11 @@ def _run_loop_search_scenario(
                 {"role": "assistant", "content": res.text or "", "tool_calls": assistant_tcs}
             )
             messages.extend(tool_msgs)
+        if stopped:
+            not_run += 1
+            if on_progress:
+                on_progress(f"  [{scenario} r{rep + 1}] {_NOT_RUN_NOTE}")
+            continue
         joined = "\n".join(contents)
         present = _count_named_sections(joined, all_sections)
         target_done = _count_named_sections(joined, [target_header]) == 1
@@ -413,6 +439,7 @@ def _run_loop_search_scenario(
     loop_counts = [r["ambiguous_loop_count"] for r in results]
     return {
         "episodes": len(results),
+        "episodes_not_run": not_run,
         "sections_total": n_sections,
         "cap": cap,
         "mode": cfg["mode"],
