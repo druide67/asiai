@@ -110,7 +110,7 @@ applies to the code, instruct and thinking-ablation benches.
 | Gate | Fails when | Threshold |
 |------|-----------|-----------|
 | `truncation` | tool-call turns ended on the length limit | more than 5 % of scored turns |
-| `request_errors` | a scored tool-call turn ended in a request error | more than 0 |
+| `request_errors` | a request of any suite ended in an error (HTTP error, no response); suites report `count_request_errors` | more than 0 |
 | `not_run` | a planned turn or episode was not played | more than 0 |
 | `coding_judge`, `coding_hard_judge` | the judge returned an error | any |
 
@@ -119,6 +119,7 @@ applies to the code, instruct and thinking-ablation benches.
 | Gate | Fails when | Threshold |
 |------|-----------|-----------|
 | `truncation` | a scored prompt or episode had a turn cut by the length limit | more than 5 % |
+| `request_errors` | a scored prompt or episode had a request that ended in an error; blocks report `count_request_errors` | more than 0 |
 | `not_run` | a planned episode was not played | more than 0 |
 
 **Gate of the thinking-ablation bench.**

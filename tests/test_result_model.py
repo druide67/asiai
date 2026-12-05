@@ -1047,8 +1047,13 @@ def test_instruct_truncation_gate_is_absent_without_the_count_or_anything_scored
 
 
 def test_documented_instruct_gates_cover_what_the_adapter_emits():
-    blocks = {"research_brief": {"episodes": 1, "episodes_not_run": 0, "truncated_responses": 0}}
-    assert set(_instruct_gates(blocks)) == DOCUMENTED_GATES["instruct"]
+    block = {
+        "episodes": 1,
+        "episodes_not_run": 0,
+        "truncated_responses": 0,
+        "count_request_errors": 0,
+    }
+    assert set(_instruct_gates({"research_brief": block})) == DOCUMENTED_GATES["instruct"]
 
 
 # --- code and instruct: counts shown as metrics ------------------------------

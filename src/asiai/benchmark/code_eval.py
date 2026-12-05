@@ -616,10 +616,12 @@ def _run_recovery_suite(
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     not_run = 0
+    sent: list[ChatResult] = []
     for rep in range(repeats):
         observed = _play_recovery_episode(
             base_url,
             model,
+            sent=sent,
             tools=TOOLS,
             max_tokens=max_tokens,
             extra_body=extra_body,
@@ -637,34 +639,46 @@ def _run_recovery_suite(
                 f"  [recovery r{rep + 1}] recovered={results[-1]['recovered']} "
                 f"looped={results[-1]['looped']}"
             )
-    return _summarize_recovery(results, not_run)
+    return {
+        **_summarize_recovery(results, not_run),
+        "requests": len(sent),
+        "count_request_errors": sum(1 for r in sent if r.error is not None),
+    }
 
 
 def _play_recovery_episode(
-    base_url: str, model: str, **chat_kwargs: Any
+    base_url: str, model: str, sent: list[ChatResult] | None = None, **chat_kwargs: Any
 ) -> list[ChatResult] | None:
     """Play one episode → the observed turns, or None when it had to stop.
 
     An episode stops when a tool call that later requests would replay is not
-    usable as history; it then has no verdict and is not scored.
+    usable as history; it then has no verdict and is not scored. Every answer
+    received, scored or not, is appended to ``sent``.
     """
+
+    def ask(msgs: list[dict[str, Any]]) -> ChatResult:
+        answer = chat(base_url, model, msgs, **chat_kwargs)
+        if sent is not None:
+            sent.append(answer)
+        return answer
+
     messages: list[dict[str, Any]] = [{"role": "system", "content": RECOVERY_SYSTEM}]
     for turn in RECOVERY_CONTEXT_TURNS:
         messages.append({"role": "user", "content": turn["user"]})
-        res = chat(base_url, model, messages, **chat_kwargs)
+        res = ask(messages)
         if not history_replayable(res):
             return None
         messages.extend(_continue_messages(res, turn["tool_result"]))
     # Trigger turn → run_tests, then return a synthetic tool ERROR.
     messages.append({"role": "user", "content": RECOVERY_TRIGGER_TURN["user"]})
-    trig = chat(base_url, model, messages, **chat_kwargs)
+    trig = ask(messages)
     if not history_replayable(trig):
         return None
     messages.extend(_continue_messages(trig, RECOVERY_TOOL_ERROR))
     messages.append({"role": "user", "content": RECOVERY_FIX_PROMPT})
     observed: list[ChatResult] = []
     for i in range(RECOVERY_OBSERVE_TURNS):
-        r = chat(base_url, model, messages, **chat_kwargs)
+        r = ask(messages)
         observed.append(r)
         if not history_replayable(r):
             # Nothing follows the last observed turn: that episode is complete.
@@ -763,6 +777,8 @@ def _run_thinking_suite(
     for pr in probe_results:
         by_check[pr["check"]].append(pr["passed"])
     return {
+        "requests": len(probe_results),
+        "count_request_errors": sum(1 for p in probe_results if p["error"]),
         "pct_no_think_leak": _pct(by_check.get("no_think_leak", [])),
         "pct_nonempty_short_budget": _pct(by_check.get("nonempty_short_budget", [])),
         "pct_thinking_off_honoured": _pct(by_check.get("thinking_off_honoured", [])),
@@ -914,7 +930,12 @@ def _run_coding_judged(
         else:
             entry["judge"] = {"skipped": "no --judge-url (transcript captured for offline judging)"}
         task_results.append(entry)
-    return {"tasks": task_results}
+    turns = [t for entry in task_results for t in entry["transcript"]]
+    return {
+        "requests": len(turns),
+        "count_request_errors": sum(1 for t in turns if t["error"]),
+        "tasks": task_results,
+    }
 
 
 # --- Orchestrator -------------------------------------------------------------

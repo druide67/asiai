@@ -871,8 +871,8 @@ _CODE_JUDGED_SUITES: tuple[str, ...] = ("coding", "coding_hard")
 # Highest share (%) of tool-call turns that may end on the length limit before
 # the ``truncation`` gate fails: past it the run measures the output budget.
 CODE_TRUNCATION_MAX_PCT = 5.0
-# Tool-call turns that may end in a request error (HTTP error, no response)
-# before the ``request_errors`` gate fails: such a turn measures the transport.
+# Requests to the measured engine that may end in an error (HTTP error, no
+# response) before the ``request_errors`` gate fails: they measure the transport.
 CODE_REQUEST_ERRORS_MAX = 0
 # Planned turns, episodes or prompts that may be left unplayed before the
 # ``not_run`` gate fails: they are absent from every percentage of the run.
@@ -891,7 +891,8 @@ CODE_GATE_NAMES: frozenset[str] = frozenset(
     }
 )
 INSTRUCT_TRUNCATION_MAX_PCT = CODE_TRUNCATION_MAX_PCT
-INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"truncation", "not_run"})
+INSTRUCT_REQUEST_ERRORS_MAX = CODE_REQUEST_ERRORS_MAX
+INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"truncation", "request_errors", "not_run"})
 THINKING_ABLATION_GATE_NAMES: frozenset[str] = frozenset({"not_run"})
 # Counts a block carries next to its percentages, shown as metrics.
 _COUNT_METRICS: tuple[tuple[str, str], ...] = (
@@ -977,25 +978,47 @@ def _code_truncation_gate(code_results: dict) -> Gate | None:
 
 
 def _code_request_errors_gate(code_results: dict) -> Gate | None:
-    """Scored tool-call turns that ended in a request error, summed over suites."""
+    """Requests that ended in an error, summed over the suites that count them."""
     errors = 0
-    turns = 0
+    sent = 0
+    reporting: list[str] = []
+    for suite, block in code_results.items():
+        count = _num(block.get("count_request_errors")) if isinstance(block, dict) else None
+        if count is None:
+            continue
+        reporting.append(suite)
+        errors += int(count)
+        sent += int(block.get("turns_scored") or block.get("requests") or 0)
+    if not reporting:
+        return None
+    unit = "tool-call turns" if set(reporting) <= set(_CODE_TOOLCALL_SUITES) else "requests"
+    scope = f"{sent} {unit}" if sent else unit
+    return Gate(
+        "request_errors",
+        errors <= CODE_REQUEST_ERRORS_MAX,
+        f"{errors} of {scope} ended in a request error (max {CODE_REQUEST_ERRORS_MAX})",
+    )
+
+
+def _instruct_request_errors_gate(instruct_results: dict) -> Gate | None:
+    """Scored prompts and episodes with a failed request, summed over blocks."""
+    errors = 0
+    scored = 0
     seen = False
-    for suite in _CODE_TOOLCALL_SUITES:
-        block = code_results.get(suite)
+    for block in instruct_results.values():
         count = _num(block.get("count_request_errors")) if isinstance(block, dict) else None
         if count is None:
             continue
         seen = True
         errors += int(count)
-        turns += int(block.get("turns_scored") or 0)
+        scored += int(block.get("prompts_scored") or block.get("episodes") or 0)
     if not seen:
         return None
-    scope = f"{turns} tool-call turns" if turns else "tool-call turns"
     return Gate(
         "request_errors",
-        errors <= CODE_REQUEST_ERRORS_MAX,
-        f"{errors} of {scope} ended in a request error (max {CODE_REQUEST_ERRORS_MAX})",
+        errors <= INSTRUCT_REQUEST_ERRORS_MAX,
+        f"{errors} of {scored} prompts and episodes had a request error "
+        f"(max {INSTRUCT_REQUEST_ERRORS_MAX})",
     )
 
 
@@ -1240,7 +1263,15 @@ def from_instruct(payload: dict) -> BenchResult:
             "scenarios": ", ".join(payload.get("scenarios") or []),
             **({"runs_per_prompt": str(payload["repeats"])} if payload.get("repeats") else {}),
         },
-        gates=[g for g in (_instruct_truncation_gate(ir), _not_run_gate(ir)) if g is not None],
+        gates=[
+            g
+            for g in (
+                _instruct_truncation_gate(ir),
+                _instruct_request_errors_gate(ir),
+                _not_run_gate(ir),
+            )
+            if g is not None
+        ],
         provenance=_provenance(payload),
         headline=_headline_metric("instruct", payload),
         raw=payload,

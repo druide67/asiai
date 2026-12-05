@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
 - **To keep the earlier behaviour, name the gates**: `--fail-on-gate output_validity,thinking` enforces those two only. Other failed gates are still printed, and the exit code stays 0.
-- **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation` and `not_run`, where 1.34.0 emitted none.
+- **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation`, `request_errors` and `not_run`, where 1.34.0 emitted none.
 - **`asiai bench --thinking-ablation --fail-on-gate` now has a gate to enforce**: `not_run`, where 1.34.0 emitted none.
 
 ### Added
@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`--max-tokens N`** (`--code`, `--instruct`, `--thinking-ablation`) replaces the generic per-turn output budget. Refused on other bench types. Exports record the budget sent as `max_tokens_default`.
 - **`--keep-text`** (`--instruct`) stores the judged text of every prompt and episode. Without it the export holds no model text.
 - **Gate `truncation`** (code and instruct): red when more than 5 % of scored tool-call turns, or of scored prompts and episodes, hit the length limit.
-- **Gate `request_errors`** (code): red when a scored tool-call turn ended in a request error. Suites report `count_request_errors`.
+- **Gate `request_errors`** (code and instruct): red when a request ended in an error, in any suite or block. Suites and blocks report `count_request_errors`.
 - **Gate `not_run`** (code, instruct and thinking-ablation): red when a planned turn or episode was not played.
 - **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or share no prompt.
 - **Gate `determinism`** (agentic and standard): red when runs of one prompt at temperature 0 return different outputs. Not emitted when no pair was compared.

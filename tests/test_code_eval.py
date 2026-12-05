@@ -771,3 +771,72 @@ def test_invalid_max_tokens_is_refused_before_any_request(bad):
         with pytest.raises(ValueError, match="max_tokens"):
             run_code_eval("u", "e", "m", suites=["tool-call"], max_tokens=bad)
     chat_mock.assert_not_called()
+
+
+# --- request errors: every suite counts them, the gate reads them all --------
+
+
+def _failing_chat(base_url, model, messages, **kw):
+    return ChatResult(error="HTTP 500", error_body="boom")
+
+
+def _run_all_suites(fake):
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=fake),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        return run_code_eval("u", "e", "m", suites=list(code_eval.ALL_SUITES))
+
+
+def _code_gate_rc(payload, selected="request_errors"):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    args = argparse.Namespace(export=None, fail_on_gate=selected)
+    return _gate_exit_code(args, "code", payload)
+
+
+def _request_errors_gate(payload):
+    from asiai.benchmark.result_model import build_result
+
+    return {g.name: g for g in build_result("code", payload).gates}["request_errors"]
+
+
+@pytest.mark.parametrize("suite", ["recovery", "thinking", "coding", "coding-hard"])
+def test_suite_where_every_request_fails_is_red_and_exits_2(suite):
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=_failing_chat),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_code_eval("u", "e", "m", suites=[suite])
+    block = out["code_results"][suite.replace("-", "_")]
+    assert block["count_request_errors"] == block["requests"] > 0
+    gate = _request_errors_gate(out)
+    assert gate.passed is False
+    assert f"{block['requests']} of {block['requests']} requests" in gate.detail
+    assert _code_gate_rc(out) == 2
+
+
+def test_full_run_where_every_request_fails_exits_2():
+    out = _run_all_suites(_failing_chat)
+    assert all(b["count_request_errors"] > 0 for b in out["code_results"].values())
+    assert _code_gate_rc(out) == 2
+    assert _code_gate_rc(out, selected="all") == 2
+
+
+def test_healthy_full_run_counts_no_request_error_and_exits_0():
+    out = _run_all_suites(_clean_chat)
+    assert all(b["count_request_errors"] == 0 for b in out["code_results"].values())
+    assert _request_errors_gate(out).passed is True
+    assert _code_gate_rc(out) == 0
+
+
+def test_recovery_counts_the_requests_of_an_episode_that_was_not_scored():
+    fake = _Recorder(cut_at=2, error_at=1)
+    with patch("asiai.benchmark.code_eval.chat", side_effect=fake):
+        out = code_eval._run_recovery_suite(
+            "u", "m", repeats=1, extra_body=None, timeout=1, on_progress=None
+        )
+    assert out["episodes_not_run"] == 1
+    assert out["requests"] == 2 and out["count_request_errors"] == 1

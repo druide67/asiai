@@ -550,3 +550,68 @@ def test_truncated_run_fails_the_truncation_gate_and_a_complete_one_passes():
 
     assert gate(cut).passed is False
     assert gate(_good_chat).passed is True
+
+
+# --- request errors: counted per block, gated --------------------------------
+
+
+def _failing_chat(base_url, model, messages, **kw):
+    return ChatResult(error="HTTP 500", error_body="boom")
+
+
+def _instruct_gate_rc(payload, selected="request_errors"):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    args = argparse.Namespace(export=None, fail_on_gate=selected)
+    return _gate_exit_code(args, "instruct", payload)
+
+
+def test_run_where_every_request_fails_is_red_and_exits_2():
+    from asiai.benchmark.result_model import build_result
+
+    out = _run_all(_failing_chat)
+    for name, block in out["instruct_results"].items():
+        scored = block.get("prompts_scored") or block.get("episodes")
+        assert block["count_request_errors"] == scored > 0, name
+    gates = {g.name: g for g in build_result("instruct", out).gates}
+    assert gates["request_errors"].passed is False
+    assert _instruct_gate_rc(out) == 2
+    assert _instruct_gate_rc(out, selected="all") == 2
+
+
+def test_healthy_run_counts_no_request_error_and_exits_0():
+    from asiai.benchmark.result_model import build_result
+
+    out = _run_all(_evidence_chat)
+    assert all(b["count_request_errors"] == 0 for b in out["instruct_results"].values())
+    gates = {g.name: g for g in build_result("instruct", out).gates}
+    assert gates["request_errors"].passed is True
+    assert _instruct_gate_rc(out) == 0
+
+
+def test_one_failed_turn_marks_its_episode_only():
+    calls = {"n": 0}
+
+    def fails_once(base_url, model, messages, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _failing_chat(base_url, model, messages, **kw)
+        return _good_chat(base_url, model, messages, **kw)
+
+    with (
+        patch("asiai.benchmark.instruct_eval.chat", side_effect=fails_once),
+        patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_instruct_eval("u", "e", "m", scenarios=["research-brief"], repeats=2)
+    block = out["instruct_results"]["research_brief"]
+    assert block["count_request_errors"] == 1
+    assert [e["request_error"] for e in block["per_episode"]] == [True, False]
+
+
+def test_instruct_payload_without_the_count_emits_no_request_errors_gate():
+    from asiai.benchmark.result_model import build_result
+
+    legacy = {"instruct_results": {"verifiable": {"prompts_scored": 5}}}
+    assert "request_errors" not in {g.name for g in build_result("instruct", legacy).gates}
