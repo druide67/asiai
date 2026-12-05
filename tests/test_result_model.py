@@ -1091,3 +1091,11 @@ def test_instruct_subjects_carry_empty_truncated_and_not_run_counts():
 def test_blocks_without_counts_gain_no_count_metric():
     assert "turns_not_run" not in _metrics("code", "tool_call", _toolcall_block(5, 100.0))
     assert "empty_responses" not in _metrics("instruct", "verifiable", {"prompts_scored": 2})
+
+
+def test_not_run_gate_reads_only_the_counts_a_bench_produces():
+    # No bench produces a count of prompts not run: such a key must not gate.
+    assert "not_run" not in _instruct_gates({"verifiable": {"prompts_not_run": 4}})
+    assert "not_run" not in _code_gates({"tool_call": {"prompts_not_run": 4}})
+    gate = _instruct_gates({"b": {"episodes_not_run": 1, "prompts_not_run": 4}})["not_run"]
+    assert "1 episodes planned" in gate.detail and "prompts" not in gate.detail

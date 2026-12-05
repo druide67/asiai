@@ -874,13 +874,12 @@ CODE_TRUNCATION_MAX_PCT = 5.0
 # Requests to the measured engine that may end in an error (HTTP error, no
 # response) before the ``request_errors`` gate fails: they measure the transport.
 CODE_REQUEST_ERRORS_MAX = 0
-# Planned turns, episodes or prompts that may be left unplayed before the
+# Planned turns or episodes that may be left unplayed before the
 # ``not_run`` gate fails: they are absent from every percentage of the run.
 NOT_RUN_MAX = 0
 _NOT_RUN_KEYS: tuple[tuple[str, str], ...] = (
     ("turns_not_run", "turns"),
     ("episodes_not_run", "episodes"),
-    ("prompts_not_run", "prompts"),
 )
 CODE_GATE_NAMES: frozenset[str] = frozenset(
     {
@@ -904,7 +903,7 @@ _COUNT_METRICS: tuple[tuple[str, str], ...] = (
 
 
 def _not_run_gate(blocks: dict) -> Gate | None:
-    """Planned turns, episodes and prompts left unplayed, summed over blocks."""
+    """Planned turns and episodes left unplayed, summed over blocks."""
     counts: dict[str, int] = {}
     for block in blocks.values():
         if not isinstance(block, dict):

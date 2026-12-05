@@ -614,8 +614,8 @@ def run_instruct_eval(
     agentic scenarios score whether the primary multi-section deliverable is produced
     after the tool sequence. ``research-brief-deep`` adds topics (deeper context) and
     an elaborate secondary step, to probe depth-dependent deliverable-dropping.
-    ``max_tokens`` replaces every scenario's built-in per-turn output budget; it
-    the budget sent is recorded as ``max_tokens_default`` (``None`` = built-in
+    ``max_tokens`` replaces every scenario's built-in per-turn output budget; the
+    budget sent is recorded as ``max_tokens_default`` (``None`` = built-in
     budgets; a ``max_tokens`` key of ``extra_body`` wins).
     ``keep_text`` also stores the judged text of every prompt and episode; without
     it the result holds lengths and verdicts only, no model text.
