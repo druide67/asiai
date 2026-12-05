@@ -182,3 +182,42 @@ def test_status_release_number_upgrade_available():
 def test_status_release_number_against_build_tag_is_unknown():
     r = _report(installed="1.0.0", available="b8200")
     assert derive_status(r, "llamacpp_build") == VersionStatus.UNKNOWN
+
+
+# --- llama.cpp release numbers below 1.0 -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("0.4.1", (0, 4, 1)),
+        ("0.5.0", (0, 5, 0)),
+        ("v0.7.0", (0, 7, 0)),
+        ("0.0.8180", (8180,)),
+        ("llama-b8180", (8180,)),
+        ("tqp-v0.4.0", (0, 4, 0)),
+        ("tqp-nightly", ()),
+    ],
+)
+def test_normalize_llamacpp_only_zero_zero_n_is_a_legacy_build(raw, expected):
+    assert normalize(raw, "llamacpp_build") == expected
+
+
+@pytest.mark.parametrize(
+    "installed,available",
+    [("0.4.1", "0.5.0"), ("0.7.0", "1.0.0")],
+)
+def test_status_upgrade_available_across_sub_one_releases(installed, available):
+    r = _report(installed=installed, running=installed, available=available)
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UPGRADE_AVAILABLE
+
+
+def test_status_sub_one_release_is_not_an_upgrade_of_itself():
+    r = _report(installed="0.5.0", running="0.5.0", available="0.5.0")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UP_TO_DATE
+
+
+def test_status_sub_one_release_is_not_stale_against_a_served_build_string():
+    assert comparable("0.5.0", "b1-b019be0", "llamacpp_build") is False
+    r = _report(installed="0.5.0", running="b1-b019be0", available="0.5.0")
+    assert derive_status(r, "llamacpp_build") != VersionStatus.RUNNING_STALE

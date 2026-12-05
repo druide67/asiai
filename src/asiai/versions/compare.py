@@ -7,7 +7,7 @@ version that flow through asiai:
 - ``"8180"`` — bare build number returned by ``detect_engine_type``
 - ``"0.0.8180"`` — the adapter's parsed ``build_info.version``
 - ``"b8200"`` — a GitHub release tag
-- ``"1.0.0"`` — a release number, as a package manager reports it
+- ``"1.0.0"``, ``"0.5.0"`` — a release number, as a package manager reports it
 
 Under the ``llamacpp_build`` scheme the first four collapse to the single
 build integer ``(8180,)`` / ``(8200,)``. A release number is a different
@@ -26,9 +26,9 @@ from asiai.versions.models import EngineVersionReport, VersionStatus
 # (``v1.2.3``, ``b8200``). Splits on ``.``, ``-``, ``+``, ``_``.
 _SPLIT_RE = re.compile(r"[.\-+_]")
 _LEADING_INT_RE = re.compile(r"^(\d+)")
-# A llama.cpp release number: three dotted fields with a non-zero major.
-# ``0.0.8180`` is the legacy spelling of build 8180, not a release.
-_LLAMACPP_RELEASE_RE = re.compile(r"^[vV]?([1-9]\d*)\.(\d+)\.(\d+)")
+# Three dotted fields. Only ``0.0.N`` is the legacy spelling of build N;
+# every other ``X.Y.Z`` is a release number.
+_THREE_FIELDS_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 
 
 def normalize(raw: str | None, scheme: str = "semver") -> tuple[int, ...]:
@@ -45,6 +45,7 @@ def normalize(raw: str | None, scheme: str = "semver") -> tuple[int, ...]:
         normalize("8180", "llamacpp_build")            -> (8180,)
         normalize("0.0.8180", "llamacpp_build")        -> (8180,)
         normalize("1.0.0", "llamacpp_build")           -> (1, 0, 0)
+        normalize("0.5.0", "llamacpp_build")           -> (0, 5, 0)
         normalize("latest")                         -> ()
     """
     if not raw:
@@ -78,30 +79,31 @@ def _strip_prefix(s: str) -> str:
 
 
 def _normalize_llamacpp_build(s: str) -> tuple[int, ...]:
-    """Collapse any llama.cpp version representation to ``(build,)``.
+    """Normalize a llama.cpp version to ``(build,)`` or a release triple.
 
-    Strategy: strip a ``b`` prefix, split into numeric fields, and take the
-    *last* numeric field. ``0.0.8180`` -> 8180, ``8180`` -> 8180,
-    ``b8180-d979f2b17`` -> 8180, ``b8200`` -> 8200. The trailing git short
-    hash (``d979f2b17``) has no leading digit after the split on ``-`` so it
-    is discarded. A release number (``1.0.0``) keeps its three fields.
+    The first dash-separated segment that starts with a digit (after a
+    ``v``/``b`` prefix) carries the version; what follows it is a commit
+    hash, even when that hash starts with a digit. ``0.0.8180``, ``8180``,
+    ``b8180-d979f2b17`` and ``llama-b8180`` give ``(8180,)``; ``1.0.0``,
+    ``0.5.0`` and ``tqp-v0.4.0`` keep their three fields.
     """
-    release = _LLAMACPP_RELEASE_RE.match(s)
-    if release:
-        return tuple(int(g) for g in release.groups())
-    s = _strip_prefix(s)
-    # ``b1-b019be0``: the field after the dash is a commit hash even when it
-    # starts with a digit, so only the counter before it is the build.
-    if "-" in s:
-        s = s.split("-", 1)[0]
-    nums: list[int] = []
-    for field_str in _SPLIT_RE.split(s):
-        m = _LEADING_INT_RE.match(field_str)
-        if m:
-            nums.append(int(m.group(1)))
-    if not nums:
-        return ()
-    return (nums[-1],)
+    for segment in s.split("-"):
+        segment = _strip_prefix(segment)
+        if not segment or not segment[0].isdigit():
+            continue
+        three = _THREE_FIELDS_RE.match(segment)
+        if three:
+            major, minor, patch = (int(g) for g in three.groups())
+            if major == 0 and minor == 0:
+                return (patch,)
+            return (major, minor, patch)
+        nums: list[int] = []
+        for field_str in _SPLIT_RE.split(segment):
+            m = _LEADING_INT_RE.match(field_str)
+            if m:
+                nums.append(int(m.group(1)))
+        return (nums[-1],)
+    return ()
 
 
 def comparable(a: str | None, b: str | None, scheme: str = "semver") -> bool:
