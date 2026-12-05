@@ -66,7 +66,9 @@ def number_bullets(response: str, args: dict[str, Any]) -> bool:
 
 
 def number_sections(response: str, args: dict[str, Any]) -> bool:
-    n = len(re.findall(r"(?m)^\s*#{1,6}\s+\S", response))
+    # A section is a heading of the level the instruction names (`##` by default).
+    level = int(args.get("level", 2))
+    n = len(re.findall(rf"(?m)^\s*#{{{level}}}\s+\S", response))
     return _relate(n, args)
 
 

@@ -43,6 +43,21 @@ class TestVerifiers:
         assert verify("number_sections", "## A\ntext\n## B", {"exact": 2})
         assert not verify("number_sections", "## A only", {"exact": 2})
 
+    def test_number_sections_ignores_the_title_and_subsections(self):
+        doc = "# Guide\n\n## One\na\n\n### Detail\nx\n\n## Two\nb\n\n## Three\nc\n"
+        assert verify("number_sections", doc, {"exact": 3}, loose=False)
+        assert verify("number_sections", doc, {"exact": 3}, loose=True)
+
+    def test_number_sections_fails_on_one_section_too_many(self):
+        doc = "# Guide\n\n## One\na\n\n## Two\nb\n\n## Three\nc\n\n## Four\nd\n"
+        assert not verify("number_sections", doc, {"exact": 3}, loose=False)
+        assert not verify("number_sections", doc, {"exact": 3}, loose=True)
+
+    def test_number_sections_does_not_count_another_level(self):
+        doc = "### One\na\n\n### Two\nb\n\n### Three\nc\n"
+        assert not verify("number_sections", doc, {"exact": 3})
+        assert verify("number_sections", doc, {"exact": 3, "level": 3})
+
     def test_title(self):
         assert verify("title", "<<My Title>>\nbody", {})
         assert not verify("title", "My Title\nbody", {})
