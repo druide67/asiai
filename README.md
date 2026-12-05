@@ -124,6 +124,9 @@ Options:
     --language CODE        Multilingual retention eval (fr/de/es/it/pt/ja/ko/zh)
     --language-suite LIST  adherence,diacritics[,fluency] (default: deterministic 2)
     --judge-url URL        OpenAI-compat LLM judge for the 'coding'/'fluency' suites
+    --max-tokens N         Per-turn output budget for --code, --instruct, --thinking-ablation
+    --keep-text            With --instruct: also store the judged answer text in the result
+    --fail-on-gate [GATES] Exit 2 when a quality gate fails (all gates, or a comma-separated list)
 ```
 
 ### Agentic mode — measuring prefix cache reuse
@@ -468,6 +471,8 @@ Every shared card includes asiai branding — the [Speedtest.net model](https://
 | [vllm-mlx](https://github.com/vllm-project/vllm) | 8000 | `pip install vllm-mlx` | OpenAI-compatible |
 | [vMLX](https://vmlx.net) | 8000 | `pip install vmlx` | OpenAI-compatible |
 | [MTPLX](https://github.com/youssofal/MTPLX) | custom | `brew tap youssofal/mtplx && brew install mtplx` | OpenAI-compatible |
+| [mlx-serve](https://github.com/ddalcu/mlx-serve) | 11234 | `brew tap ddalcu/mlx-serve https://github.com/ddalcu/mlx-serve && brew trust ddalcu/mlx-serve && brew install mlx-serve` | OpenAI-compatible |
+| [Splash](https://github.com/incoai/splash) | 8000 | `brew install incoai/tap/splash` | OpenAI-compatible |
 | [Exo](https://github.com/exo-explore/exo) | 52415 | `pip install exo` | OpenAI-compatible |
 
 ## What it measures
@@ -477,7 +482,7 @@ Every shared card includes asiai branding — the [Speedtest.net model](https://
 | **tok/s** | Generation speed (tokens/sec), excluding prompt processing (TTFT) |
 | **TTFT** | Time to first token — prompt processing latency |
 | **Power** | GPU, CPU, ANE, DRAM power in watts (IOReport, no sudo) |
-| **tok/s/W** | Energy efficiency — tokens per second per watt |
+| **tok/s/W** | Tokens per second per watt of the GPU rail only (legacy field); read efficiency as joules per token (J/tok) on SoC power |
 | **Stability** | Run-to-run variance: stable (CV<5%), variable (<10%), unstable (>10%) |
 | **VRAM** | Memory footprint — native API (Ollama, LM Studio) or `ri_phys_footprint` estimate (all other engines) |
 | **Thermal** | CPU throttling state and speed limit percentage |
