@@ -66,7 +66,8 @@ def _evidence(judged: str, turns: list[ChatResult], keep_text: bool) -> dict[str
     """What was judged for one prompt or episode, over all of its turns.
 
     ``judged`` is the answer text handed to the scorers; reasoning returned
-    apart from it is only measured. The text is stored when ``keep_text``.
+    apart from it is only measured. ``truncated`` says a turn ended on the
+    length limit. The text is stored when ``keep_text``.
     """
     tokens = [t.completion_tokens for t in turns if t.completion_tokens is not None]
     out: dict[str, Any] = {
@@ -74,6 +75,7 @@ def _evidence(judged: str, turns: list[ChatResult], keep_text: bool) -> dict[str
         "finish_reason": turns[-1].finish_reason if turns else None,
         "response_chars": len(judged),
         "reasoning_chars": sum(len(t.reasoning_text or "") for t in turns),
+        "truncated": any(t.finish_reason == "length" for t in turns),
     }
     if keep_text:
         out["text"] = judged
@@ -132,6 +134,7 @@ def _run_verifiable(
         "prompts_scored": len(per_prompt),
         "instructions_scored": len(all_ins),
         "empty_responses": sum(1 for p in per_prompt if p["empty"] and p["error"] is None),
+        "truncated_responses": sum(1 for p in per_prompt if p["truncated"]),
         "prompt_level_strict": _pct([p["prompt_strict"] for p in per_prompt]),
         "prompt_level_loose": _pct([p["prompt_loose"] for p in per_prompt]),
         "instruction_level_strict": _pct([i["strict"] for i in all_ins]),
@@ -324,6 +327,7 @@ def _run_agentic_scenario(
     return {
         "episodes": len(results),
         "episodes_not_run": not_run,
+        "truncated_responses": sum(1 for r in results if r["truncated"]),
         "sections_total": n_sections,
         "pct_primary_delivered": _pct([r["primary_delivered"] for r in results]),
         "pct_only_secondary": _pct([r["only_secondary"] for r in results]),
@@ -489,6 +493,7 @@ def _run_loop_search_scenario(
     return {
         "episodes": len(results),
         "episodes_not_run": not_run,
+        "truncated_responses": sum(1 for r in results if r["truncated"]),
         "sections_total": n_sections,
         "cap": cap,
         "mode": cfg["mode"],
@@ -570,6 +575,7 @@ def _run_code_fidelity_scenario(
     return {
         "prompts_scored": len(per_prompt),
         "empty_responses": sum(1 for p in per_prompt if p["empty"] and p["error"] is None),
+        "truncated_responses": sum(1 for p in per_prompt if p["truncated"]),
         **_aggregate_scores(pure_scores),
         "per_prompt": per_prompt,
     }

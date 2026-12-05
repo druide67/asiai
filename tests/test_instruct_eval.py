@@ -507,3 +507,46 @@ def test_reasoning_only_answer_is_an_empty_answer():
     assert vf["empty_responses"] == len(VERIFIABLE_PROMPTS)
     assert vf["instruction_level_loose"] == 0.0
     assert all(p["reasoning_chars"] == len(_REASONING) for p in vf["per_prompt"])
+
+
+# --- truncated answers --------------------------------------------------------
+
+
+def _instruct_blocks(responder, scenarios):
+    with (
+        patch("asiai.benchmark.instruct_eval.chat", side_effect=responder),
+        patch("asiai.benchmark.instruct_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_instruct_eval("u", "e", "m", scenarios=scenarios)
+    return out["instruct_results"]
+
+
+def test_answers_cut_by_the_length_limit_are_counted_per_block():
+    def cut(base_url, model, messages, **kw):
+        return ChatResult(text="partial", finish_reason="length", completion_tokens=1024)
+
+    blocks = _instruct_blocks(cut, ["verifiable", "honesty-audit", "research-brief"])
+    for key in ("verifiable", "honesty_audit"):
+        assert blocks[key]["truncated_responses"] == blocks[key]["prompts_scored"] > 0
+        assert all(p["truncated"] for p in blocks[key]["per_prompt"])
+    assert blocks["research_brief"]["truncated_responses"] == 1
+
+
+def test_complete_answers_count_no_truncation():
+    blocks = _instruct_blocks(_good_chat, ["verifiable", "research-brief", "loop-search-short"])
+    for block in blocks.values():
+        assert block["truncated_responses"] == 0
+
+
+def test_truncated_run_fails_the_truncation_gate_and_a_complete_one_passes():
+    from asiai.benchmark.result_model import build_result
+
+    def cut(base_url, model, messages, **kw):
+        return ChatResult(text="partial", finish_reason="length")
+
+    def gate(responder):
+        payload = {"instruct_results": _instruct_blocks(responder, ["verifiable"])}
+        return {g.name: g for g in build_result("instruct", payload).gates}["truncation"]
+
+    assert gate(cut).passed is False
+    assert gate(_good_chat).passed is True

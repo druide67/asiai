@@ -1017,8 +1017,37 @@ def test_instruct_not_run_gate_fails_on_an_episode_not_run():
     assert _instruct_gates({"research_brief": block})["not_run"].passed is True
 
 
+# --- instruct: truncation gate -----------------------------------------------
+
+
+def test_instruct_truncation_gate_passes_without_a_truncated_answer():
+    gate = _instruct_gates({"verifiable": {"prompts_scored": 20, "truncated_responses": 0}})
+    assert gate["truncation"].passed is True
+
+
+def test_instruct_truncation_gate_fails_past_the_threshold():
+    blocks = {
+        "verifiable": {"prompts_scored": 20, "truncated_responses": 1},
+        "research_brief": {"episodes": 2, "truncated_responses": 1},
+    }
+    gate = _instruct_gates(blocks)["truncation"]
+    assert gate.passed is False
+    assert "2 of 22 prompts and episodes" in gate.detail
+
+
+def test_instruct_truncation_gate_boundary_is_inclusive():
+    at = _instruct_gates({"verifiable": {"prompts_scored": 20, "truncated_responses": 1}})
+    assert at["truncation"].passed is True
+
+
+def test_instruct_truncation_gate_is_absent_without_the_count_or_anything_scored():
+    assert "truncation" not in _instruct_gates({"verifiable": {"prompts_scored": 20}})
+    none_scored = {"research_brief": {"episodes": 0, "truncated_responses": 0}}
+    assert "truncation" not in _instruct_gates(none_scored)
+
+
 def test_documented_instruct_gates_cover_what_the_adapter_emits():
-    blocks = {"research_brief": {"episodes": 1, "episodes_not_run": 0}}
+    blocks = {"research_brief": {"episodes": 1, "episodes_not_run": 0, "truncated_responses": 0}}
     assert set(_instruct_gates(blocks)) == DOCUMENTED_GATES["instruct"]
 
 
@@ -1038,17 +1067,18 @@ def test_code_subjects_carry_the_not_run_counts():
     assert recovery["episodes_not_run"] == 2
 
 
-def test_instruct_subjects_carry_empty_and_not_run_counts():
+def test_instruct_subjects_carry_empty_truncated_and_not_run_counts():
     block = {
         "prompts_scored": 25,
         "prompt_level_strict": 72.0,
         "empty_responses": 4,
+        "truncated_responses": 5,
     }
     result = build_result("instruct", {"instruct_results": {"verifiable": block}})
     subject = result.subjects[0]
     assert subject.hero.key == "prompt_level_strict"
     values = {m.key: m.value for m in subject.metrics}
-    assert values["empty_responses"] == 4
+    assert values["empty_responses"] == 4 and values["truncated_responses"] == 5
     episodes = _metrics("instruct", "research_brief", {"episodes": 0, "episodes_not_run": 1})
     assert episodes == {"episodes_not_run": 1}
 

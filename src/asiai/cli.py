@@ -1584,6 +1584,8 @@ def _run_instruct_bench(args: argparse.Namespace) -> int:
     for key, block in ir.items():
         if isinstance(block, dict) and block.get("empty_responses"):
             print(yellow(f"  {key}: {block['empty_responses']} empty answers, scored as failed"))
+        if isinstance(block, dict) and block.get("truncated_responses"):
+            print(yellow(f"  {key}: {block['truncated_responses']} answers hit the length limit"))
         if isinstance(block, dict) and block.get("episodes_not_run"):
             print(
                 yellow(

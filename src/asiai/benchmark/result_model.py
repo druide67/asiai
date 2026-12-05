@@ -889,12 +889,14 @@ CODE_GATE_NAMES: frozenset[str] = frozenset(
         *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES),
     }
 )
-INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"not_run"})
+INSTRUCT_TRUNCATION_MAX_PCT = CODE_TRUNCATION_MAX_PCT
+INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"truncation", "not_run"})
 # Counts a block carries next to its percentages, shown as metrics.
 _COUNT_METRICS: tuple[tuple[str, str], ...] = (
     ("turns_not_run", "turns not run"),
     ("episodes_not_run", "episodes not run"),
     ("empty_responses", "empty responses"),
+    ("truncated_responses", "truncated responses"),
 )
 
 
@@ -921,6 +923,30 @@ def _count_metrics(block: dict) -> list[MetricValue]:
         for key, label in _COUNT_METRICS
         if _num(block.get(key)) is not None
     ]
+
+
+def _instruct_truncation_gate(instruct_results: dict) -> Gate | None:
+    """Share of scored prompts and episodes with a turn cut by the length limit."""
+    truncated = 0
+    scored = 0
+    for block in instruct_results.values():
+        if not isinstance(block, dict):
+            continue
+        count = _num(block.get("truncated_responses"))
+        n = int(block.get("prompts_scored") or block.get("episodes") or 0)
+        if count is None or n <= 0:
+            continue
+        truncated += int(count)
+        scored += n
+    if not scored:
+        return None
+    pct = round(100.0 * truncated / scored, 1)
+    return Gate(
+        "truncation",
+        pct <= INSTRUCT_TRUNCATION_MAX_PCT,
+        f"{truncated} of {scored} prompts and episodes hit the length limit "
+        f"({pct}%, max {INSTRUCT_TRUNCATION_MAX_PCT}%)",
+    )
 
 
 def _code_truncation_gate(code_results: dict) -> Gate | None:
@@ -1212,7 +1238,7 @@ def from_instruct(payload: dict) -> BenchResult:
             "scenarios": ", ".join(payload.get("scenarios") or []),
             **({"runs_per_prompt": str(payload["repeats"])} if payload.get("repeats") else {}),
         },
-        gates=[g for g in (_not_run_gate(ir),) if g is not None],
+        gates=[g for g in (_instruct_truncation_gate(ir), _not_run_gate(ir)) if g is not None],
         provenance=_provenance(payload),
         headline=_headline_metric("instruct", payload),
         raw=payload,

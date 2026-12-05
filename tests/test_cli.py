@@ -1115,8 +1115,24 @@ def test_not_run_gate_decides_the_exit_code(bench_type, results_key, block, caps
     assert _gate_exit_code(args, bench_type, played) == 0
 
 
+def test_instruct_truncation_gate_decides_the_exit_code(capsys):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    block = {"prompts_scored": 10, "truncated_responses": 2}
+    payload = {"instruct_results": {"verifiable": block}}
+    args = argparse.Namespace(export=None, fail_on_gate="truncation")
+    assert _gate_exit_code(args, "instruct", payload) == 2
+    assert "gate truncation" in capsys.readouterr().err
+    block["truncated_responses"] = 0
+    assert _gate_exit_code(args, "instruct", payload) == 0
+
+
 def test_instruct_gate_names_are_accepted_and_a_typo_is_refused(capsys):
-    rc, mocks = _main_with_runners_patched(["bench", "--instruct", "--fail-on-gate", "not_run"])
+    rc, mocks = _main_with_runners_patched(
+        ["bench", "--instruct", "--fail-on-gate", "not_run,truncation"]
+    )
     assert rc == 0 and mocks["_run_instruct_bench"].called
     rc, mocks = _main_with_runners_patched(["bench", "--instruct", "--fail-on-gate", "notrun"])
     assert rc == 2 and not mocks["_run_instruct_bench"].called
