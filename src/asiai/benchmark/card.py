@@ -315,10 +315,11 @@ def generate_card_svg(
             metric_winners["vram"] = (
                 b0["name"] if b0["vram_bytes"] <= b1["vram_bytes"] else b1["name"]
             )
-        # Power efficiency: higher is better
+        # Power efficiency, higher is better: judged on SoC power only. The
+        # GPU rail alone is a fraction of what a decode draws, so it names no winner.
         if power_data:
-            eff0 = power_data.get(b0.get("engine", b0["name"]), {}).get("avg_eff", 0)
-            eff1 = power_data.get(b1.get("engine", b1["name"]), {}).get("avg_eff", 0)
+            eff0 = power_data.get(b0.get("engine", b0["name"]), {}).get("avg_soc_eff", 0)
+            eff1 = power_data.get(b1.get("engine", b1["name"]), {}).get("avg_soc_eff", 0)
             if eff0 > 0 and eff1 > 0:
                 metric_winners["power"] = b0["name"] if eff0 >= eff1 else b1["name"]
 
@@ -351,10 +352,14 @@ def generate_card_svg(
             pw = power_data[eng_key]
             watts = pw.get("avg_watts", 0)
             eff = pw.get("avg_eff", 0)
-            if watts > 0 and eff > 0:
-                chips.append((f"{watts:.0f}W \u00b7 {eff:.1f} tok/s/W", "power"))
+            soc_watts = pw.get("avg_soc_watts", 0)
+            soc_eff = pw.get("avg_soc_eff", 0)
+            if soc_watts > 0 and soc_eff > 0:
+                chips.append((f"{soc_watts:.0f}W SoC \u00b7 {soc_eff:.1f} tok/s/W", "power"))
+            elif watts > 0 and eff > 0:
+                chips.append((f"{watts:.0f}W GPU \u00b7 {eff:.1f} tok/s/W", ""))
             elif watts > 0:
-                chips.append((f"{watts:.0f}W", ""))
+                chips.append((f"{watts:.0f}W GPU", ""))
         # Engine version now in label, not as chip [Change #3]
         if bar.get("runs_count", 0) > 1:
             chips.append((f"{bar['runs_count']} runs", ""))
@@ -622,10 +627,13 @@ def extract_card_metadata(
 
     Returns:
         (engine_versions, power_data, engine_quants) dicts keyed by engine name.
+        ``avg_watts`` and ``avg_eff`` are the GPU rail alone; ``avg_soc_watts``
+        and ``avg_soc_eff`` are present when SoC power was measured.
     """
     engine_versions: dict[str, str] = {}
     engine_quants: dict[str, str] = {}
     power_by_engine: dict[str, list[dict]] = {}
+    soc_by_engine: dict[str, list[dict]] = {}
 
     for r in raw_results:
         eng = r.get("engine", "")
@@ -641,6 +649,11 @@ def extract_card_metadata(
         eff = r.get("tok_per_sec_per_watt", 0)
         if watts > 0:
             power_by_engine.setdefault(eng, []).append({"watts": watts, "eff": eff})
+        soc_watts = r.get("soc_watts", 0) or 0
+        if soc_watts > 0:
+            soc_by_engine.setdefault(eng, []).append(
+                {"watts": soc_watts, "eff": r.get("tok_s_per_soc_watt", 0) or 0}
+            )
 
     power_data: dict[str, dict] = {}
     for eng, vals in power_by_engine.items():
@@ -651,6 +664,11 @@ def extract_card_metadata(
             "avg_watts": round(avg_w, 1),
             "avg_eff": round(avg_eff, 2),
         }
+    for eng, vals in soc_by_engine.items():
+        eff_vals = [v["eff"] for v in vals if v["eff"] > 0]
+        entry = power_data.setdefault(eng, {"avg_watts": 0.0, "avg_eff": 0.0})
+        entry["avg_soc_watts"] = round(sum(v["watts"] for v in vals) / len(vals), 1)
+        entry["avg_soc_eff"] = round(sum(eff_vals) / len(eff_vals), 2) if eff_vals else 0.0
 
     return engine_versions, power_data, engine_quants
 

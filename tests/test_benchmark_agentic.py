@@ -329,6 +329,13 @@ def test_do_single_run_decode_window_and_soc_metrics():
     assert run.energy_per_token_j == round(200.0 / 2, 4)
     assert run.decode_tok_s is not None
     assert run.tok_s_per_soc_watt == round(run.decode_tok_s / 40.0, 3)
+    # The GPU-rail figure is exported under its explicit name and the old one.
+    from dataclasses import asdict
+
+    exported = asdict(run)
+    assert exported["tok_s_per_gpu_watt"] == round(run.decode_tok_s / 8.0, 3)
+    assert exported["tok_s_per_watt"] == exported["tok_s_per_gpu_watt"]
+    assert exported["tok_s_per_gpu_watt"] != exported["tok_s_per_soc_watt"]
 
 
 def test_repeats_produce_phase_stats_with_cv():

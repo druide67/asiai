@@ -48,7 +48,7 @@ description: Community benchmark results across Apple Silicon Macs. Compare tok/
 </div>
 
 <div class="lb-legend" markdown>
-<p><strong>Energy columns.</strong> <em>SoC W</em>: package power (GPU, CPU, Neural Engine, DRAM, memory controllers) from Apple's IOReport counters during the measured prompts. <em>J/tok</em>: that energy per generated token, prompt processing included — a lower bound on what a wall meter reads. <em>J/tok active</em>: minus the engine's loaded idle (<em>Idle W</em>). <em>GPU W</em>: the GPU rail alone, legacy. A dash means not measured — never a zero. Details: <a href="../metrics-spec/#m9-soc_watts-soc-package-power">metrics spec M9–M12</a>.</p>
+<p><strong>Energy columns.</strong> <em>SoC W</em>: package power (GPU, CPU, Neural Engine, DRAM, memory controllers) from Apple's IOReport counters during the measured prompts. <em>J/tok</em>: that energy per generated token, prompt processing included — a lower bound on what a wall meter reads. <em>J/tok active</em>: minus the engine's loaded idle (<em>Idle W</em>). <em>GPU W</em>: the GPU rail alone, legacy. <em>tok/s/W (GPU)</em>: generation rate over the GPU rail only, legacy — it leaves out CPU and memory power, so compare efficiency on <em>J/tok</em>. A dash means not measured — never a zero. Details: <a href="../metrics-spec/#m9-soc_watts-soc-package-power">metrics spec M9–M12</a>.</p>
 </div>
 
 <div class="lb-footer">

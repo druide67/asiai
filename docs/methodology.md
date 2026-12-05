@@ -79,11 +79,16 @@ The 24ms delta represents HTTP overhead on localhost. This overhead is consisten
 
 Average GPU power during execution, measured via Apple's IOReport Energy Model framework (no sudo required). One measurement per engine — not session-wide averaging.
 
-### tok/s/W — Energy Efficiency
+### tok/s/W — Efficiency on the GPU rail only
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` is the GPU rail only, not the power of the machine: CPU, memory and
+memory-controller power are left out, so this figure overstates efficiency and
+does not rank engines. The efficiency headline is energy per token on SoC power
+(see [Power Efficiency](#power-efficiency)).
 
 ### Variance — Pooled Stddev
 

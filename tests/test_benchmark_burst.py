@@ -141,6 +141,7 @@ class TestAggregateSize:
         # GPU rail still recorded as a diagnostic alongside
         assert agg.gpu_watts == 10.0
         assert agg.tok_s_per_watt == 5.0
+        assert agg.tok_s_per_gpu_watt == 5.0
 
     def test_with_errors(self):
         results = [
@@ -207,6 +208,7 @@ class TestAggregateSize:
         )
         assert agg.gpu_watts is None
         assert agg.tok_s_per_watt is None
+        assert agg.tok_s_per_gpu_watt is None
         assert agg.thermal_speed_limit is None
 
 
@@ -439,3 +441,19 @@ class TestWarmupAndNominalWait:
     def test_compare_warmup_none_when_reference_missing(self):
         dev = b._compare_warmup({"wall_time_s": 5.0}, {"wall_time_s": {"median": 0.0}})
         assert dev["wall_time_s"] is None
+
+
+def test_aggregated_passes_export_the_gpu_rail_efficiency_under_both_names():
+    passes = [
+        {"n": 4, "tok_s_per_gpu_watt": 5.0, "tok_s_per_watt": 5.0, "tok_s_per_soc_watt": 2.0},
+        {"n": 4, "tok_s_per_gpu_watt": 7.0, "tok_s_per_watt": 7.0, "tok_s_per_soc_watt": 3.0},
+    ]
+    agg = b._aggregate_passes(passes)
+    assert agg["tok_s_per_gpu_watt"] == agg["tok_s_per_watt"]
+    assert agg["tok_s_per_gpu_watt"]["median"] == 6.0
+    assert agg["tok_s_per_gpu_watt"] != agg["tok_s_per_soc_watt"]
+
+
+def test_aggregated_passes_without_gpu_power_export_no_gpu_efficiency():
+    agg = b._aggregate_passes([{"n": 4}, {"n": 4}])
+    assert agg["tok_s_per_gpu_watt"] is None and agg["tok_s_per_watt"] is None

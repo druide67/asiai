@@ -121,7 +121,8 @@ class AgenticRun:
     cached_tokens: int | None = None
     decode_tok_s: float | None = None
     gpu_watts: float | None = None
-    tok_s_per_watt: float | None = None
+    tok_s_per_gpu_watt: float | None = None  # decode rate over the GPU rail alone
+    tok_s_per_watt: float | None = None  # deprecated alias of tok_s_per_gpu_watt
     soc_watts: float | None = None  # decode-window package power (gpu+cpu+ane+dram+dcs)
     prefill_watts: float | None = None  # package power over the prefill window
     tok_s_per_soc_watt: float | None = None  # headline efficiency (≈ tokens/Joule)
@@ -347,7 +348,8 @@ def _do_single_run(
         if decode_energy_j and run.completion_tokens and run.completion_tokens > 1:
             run.energy_per_token_j = round(decode_energy_j / (run.completion_tokens - 1), 4)
         if run.gpu_watts and run.decode_tok_s:
-            run.tok_s_per_watt = round(run.decode_tok_s / run.gpu_watts, 3)
+            run.tok_s_per_gpu_watt = round(run.decode_tok_s / run.gpu_watts, 3)
+            run.tok_s_per_watt = run.tok_s_per_gpu_watt
         if run.soc_watts and run.decode_tok_s:
             run.tok_s_per_soc_watt = round(run.decode_tok_s / run.soc_watts, 3)
 
