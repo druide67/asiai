@@ -814,6 +814,42 @@ _CODE_SUITE_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Suites whose turns end in a tool call, hence carry ``pct_non_truncated``.
+_CODE_TOOLCALL_SUITES: tuple[str, ...] = ("tool_call", "tool_call_stress")
+_CODE_JUDGED_SUITES: tuple[str, ...] = ("coding", "coding_hard")
+# Highest share (%) of tool-call turns that may end on the length limit before
+# the ``truncation`` gate fails: past it the run measures the output budget.
+CODE_TRUNCATION_MAX_PCT = 5.0
+CODE_GATE_NAMES: frozenset[str] = frozenset(
+    {"truncation", *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES)}
+)
+
+
+def _code_truncation_gate(code_results: dict) -> Gate | None:
+    """Share of tool-call turns cut by the length limit, pooled over suites."""
+    weights: list[int] = []
+    kept: list[float] = []
+    for suite in _CODE_TOOLCALL_SUITES:
+        block = code_results.get(suite)
+        value = _num(block.get("pct_non_truncated")) if isinstance(block, dict) else None
+        if value is None:
+            continue
+        weights.append(int(block.get("turns_scored") or 0))
+        kept.append(value)
+    if not kept:
+        return None
+    # A payload without turn counts weighs its suites equally.
+    counted = all(w > 0 for w in weights)
+    pool = weights if counted else [1] * len(kept)
+    pct = round(100.0 - sum(w * k for w, k in zip(pool, kept)) / sum(pool), 1)
+    scope = f"{sum(pool)} tool-call turns" if counted else "tool-call turns"
+    return Gate(
+        "truncation",
+        pct <= CODE_TRUNCATION_MAX_PCT,
+        f"{pct}% of {scope} hit the length limit (max {CODE_TRUNCATION_MAX_PCT}%)",
+    )
+
+
 def from_code(payload: dict) -> BenchResult:
     cr = payload.get("code_results") or {}
     repeats = int(payload.get("repeats") or 1)
@@ -850,7 +886,10 @@ def from_code(payload: dict) -> BenchResult:
     # MUST show as "not graded" (missing ≠ zero), never blended into the
     # deterministic headline.
     gates: list[Gate] = []
-    for suite in ("coding", "coding_hard"):
+    truncation = _code_truncation_gate(cr)
+    if truncation is not None:
+        gates.append(truncation)
+    for suite in _CODE_JUDGED_SUITES:
         block = cr.get(suite)
         if not isinstance(block, dict):
             continue
@@ -1119,9 +1158,9 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
     "standard": frozenset({"thermal", "memory_pressure", "energy_provenance", "energy_thermal"}),
     "language": frozenset({"dataset_coverage", "fluency_judge"}),
     "burst": BURST_GATE_NAMES,
-    # code names its gates from the data (`{suite}_judge`); instruct and
-    # thinking-ablation emit none. For those the CLI accepts any name the
-    # result actually emitted.
+    "code": CODE_GATE_NAMES,
+    # instruct and thinking-ablation emit none. The CLI also accepts any name
+    # a finished result actually emitted.
     "agentic": frozenset(
         {
             "early_stop",

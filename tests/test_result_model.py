@@ -816,3 +816,80 @@ def test_documented_gates_cover_every_literal_gate_the_adapters_emit():
         assert documented <= emitted, (
             f"{bench_type}: documented but never emitted: {sorted(documented - emitted)}"
         )
+
+
+# --- code: truncation gate ---------------------------------------------------
+
+
+def _toolcall_block(turns: int, pct_non_truncated: float | None) -> dict:
+    return {"turns_scored": turns, "pct_clean": 100.0, "pct_non_truncated": pct_non_truncated}
+
+
+def _code_gates(code_results: dict) -> dict:
+    return {g.name: g for g in build_result("code", {"code_results": code_results}).gates}
+
+
+def test_truncation_gate_passes_on_an_untruncated_run():
+    gate = _code_gates({"tool_call": _toolcall_block(8, 100.0)})["truncation"]
+    assert gate.passed is True
+    assert "0.0% of 8 tool-call turns" in gate.detail
+
+
+def test_truncation_gate_fails_when_turns_hit_the_length_limit():
+    gate = _code_gates({"tool_call": _toolcall_block(8, 87.5)})["truncation"]
+    assert gate.passed is False
+    assert "12.5% of 8 tool-call turns hit the length limit" in gate.detail
+
+
+def test_truncation_gate_pools_the_tool_call_suites_by_turn_count():
+    from asiai.benchmark.result_model import CODE_TRUNCATION_MAX_PCT
+
+    # 1 truncated turn out of 40: under the threshold; 3 out of 40: over it.
+    under = {"tool_call": _toolcall_block(30, 100.0), "tool_call_stress": _toolcall_block(10, 90.0)}
+    over = {"tool_call": _toolcall_block(30, 100.0), "tool_call_stress": _toolcall_block(10, 70.0)}
+    assert 2.5 <= CODE_TRUNCATION_MAX_PCT < 7.5
+    assert _code_gates(under)["truncation"].passed is True
+    assert _code_gates(over)["truncation"].passed is False
+
+
+def test_truncation_gate_boundary_is_inclusive():
+    from asiai.benchmark.result_model import CODE_TRUNCATION_MAX_PCT
+
+    at = _code_gates({"tool_call": _toolcall_block(1000, 100.0 - CODE_TRUNCATION_MAX_PCT)})
+    assert at["truncation"].passed is True
+
+
+def test_truncation_gate_is_absent_without_a_tool_call_suite():
+    assert "truncation" not in _code_gates({"recovery": {"pct_recovered": 100.0}})
+    assert "truncation" not in _code_gates({"tool_call": _toolcall_block(0, None)})
+
+
+def test_truncation_gate_without_turn_counts_weighs_suites_equally():
+    gate = _code_gates({"tool_call": {"pct_non_truncated": 80.0}})["truncation"]
+    assert gate.passed is False
+    assert "20.0% of tool-call turns" in gate.detail
+
+
+def test_truncation_gate_from_a_real_suite_summary():
+    from asiai.benchmark.code_eval import _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "expected_tool": "edit_file",
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+    }
+    per_turn = [{**turn, "non_truncated": i != 0} for i in range(4)]
+    gate = _code_gates({"tool_call": _summarize_toolcall(per_turn)})["truncation"]
+    assert gate.passed is False
+    assert "25.0% of 4 tool-call turns" in gate.detail
+
+
+def test_documented_code_gates_cover_what_the_adapter_emits():
+    payload = _code_payload()
+    payload["code_results"]["coding_hard"] = payload["code_results"]["coding"]
+    emitted = {g.name for g in build_result("code", payload).gates}
+    assert emitted == DOCUMENTED_GATES["code"]

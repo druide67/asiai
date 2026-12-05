@@ -886,3 +886,19 @@ def test_fail_on_gate_accepts_a_gate_the_result_emits_on_a_non_agentic_bench():
 
     args = argparse.Namespace(export=None, fail_on_gate="fluency_judge")
     assert _gate_exit_code(args, "language", _language_payload()) == 0
+
+
+def test_truncation_gate_decides_the_exit_code(capsys):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    payload = {"code_results": {"tool_call": {"turns_scored": 8, "pct_non_truncated": 50.0}}}
+    for selected in ("truncation", "all"):
+        args = argparse.Namespace(export=None, fail_on_gate=selected)
+        assert _gate_exit_code(args, "code", payload) == 2
+    assert "gate truncation" in capsys.readouterr().err
+    assert _gate_exit_code(argparse.Namespace(export=None), "code", payload) == 0
+    payload["code_results"]["tool_call"]["pct_non_truncated"] = 100.0
+    args = argparse.Namespace(export=None, fail_on_gate="truncation")
+    assert _gate_exit_code(args, "code", payload) == 0
