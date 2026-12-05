@@ -139,3 +139,48 @@ class TestCompareSessionOnHistory:
         assert resp.status_code == 200
         assert "unknown model" not in resp.text
         assert "✗ thermal" in resp.text
+
+
+class TestRunSeries:
+    """One chart series per model, score label, schema and dataset."""
+
+    def _store(self, client, **over):
+        row = {
+            "ts": NOW,
+            "bench_type": "agentic",
+            "engine": "llamacpp",
+            "model": "series-model",
+            "score_primary": 0.8,
+            "score_label": "reuse_fraction",
+            "payload": "{}",
+        }
+        row.update(over)
+        store_bench_run(client.app.state.app_state.db_path, row)
+
+    def _series(self, client, bench_type):
+        runs = client.get(f"/api/bench-runs?type={bench_type}&model=series-model").json()["runs"]
+        return [r["series"] for r in runs]
+
+    def test_two_agentic_schemas_are_two_series(self, client):
+        self._store(client, schema_version="agentic-v5")
+        self._store(client, ts=NOW + 1, schema_version="agentic-v6")
+        self._store(client, ts=NOW + 2, schema_version="agentic-v6")
+        series = self._series(client, "agentic")
+        assert len(series) == 3 and len(set(series)) == 2
+        assert {s.rsplit(" · ", 1)[1] for s in series} == {"agentic-v5", "agentic-v6"}
+
+    def test_two_code_datasets_are_two_series(self, client):
+        common = {"bench_type": "code", "schema_version": "code-v1", "score_label": "pct"}
+        self._store(client, dataset_version="code-v2", **common)
+        self._store(client, ts=NOW + 1, dataset_version="code-v3", **common)
+        assert len(set(self._series(client, "code"))) == 2
+
+    def test_same_schema_and_dataset_share_a_series(self, client):
+        common = {"bench_type": "code", "schema_version": "code-v1", "dataset_version": "code-v3"}
+        self._store(client, **common)
+        self._store(client, ts=NOW + 1, **common)
+        assert len(set(self._series(client, "code"))) == 1
+
+    def test_run_without_versions_keeps_model_and_label(self, client):
+        self._store(client)
+        assert self._series(client, "agentic") == ["series-model · reuse_fraction"]

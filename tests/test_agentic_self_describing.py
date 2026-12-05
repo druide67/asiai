@@ -406,3 +406,42 @@ class TestLoadAndRender:
     def test_render_empty(self, capsys):
         render_agentic_leaderboard([], view="tiered")
         assert "No agentic-bench results" in capsys.readouterr().out
+
+
+class TestSchemasAreNotMixed:
+    """Exports of two agentic schemas are never ranked against each other."""
+
+    def _rows(self, tmp_path):
+        old = _sample_data()
+        old["schema_version"] = "agentic-v5"
+        old["runs"][0]["decode_tok_s"] = 200.0
+        (tmp_path / "old.json").write_text(json.dumps(old))
+        (tmp_path / "new.json").write_text(json.dumps(_sample_data()))
+        return load_agentic_dir(tmp_path)
+
+    def test_rows_carry_their_schema(self, tmp_path):
+        assert sorted(r["schema"] for r in self._rows(tmp_path)) == ["agentic-v5", "agentic-v6"]
+
+    def test_two_schemas_fall_in_two_blocks(self, tmp_path):
+        from asiai.display.cli_renderer import agentic_block_key
+
+        rows = self._rows(tmp_path)
+        assert len({agentic_block_key(r) for r in rows}) == 2
+
+    def test_one_schema_stays_one_block(self, tmp_path):
+        from asiai.display.cli_renderer import agentic_block_key
+
+        (tmp_path / "a.json").write_text(json.dumps(_sample_data()))
+        (tmp_path / "b.json").write_text(json.dumps(_sample_data()))
+        assert len({agentic_block_key(r) for r in load_agentic_dir(tmp_path)}) == 1
+
+    def test_tiered_view_names_a_winner_per_schema(self, tmp_path, capsys):
+        render_agentic_leaderboard(self._rows(tmp_path), view="tiered")
+        out = capsys.readouterr().out
+        assert "powermode 2 · agentic-v5" in out and "powermode 2 · agentic-v6" in out
+        assert sum(line.lstrip().startswith("★  ") for line in out.splitlines()) == 2
+
+    def test_grid_view_labels_each_row_with_its_schema(self, tmp_path, capsys):
+        render_agentic_leaderboard(self._rows(tmp_path), view="grid")
+        out = capsys.readouterr().out
+        assert "agentic-v5" in out and "agentic-v6" in out

@@ -109,6 +109,17 @@ _BENCH_TYPES = frozenset(
 )
 
 
+def run_series_key(row: dict) -> str:
+    """Chart series of a run: model, score label, then schema and dataset.
+
+    Scores compare only within one label, one schema and one dataset, so a
+    run of another schema or dataset never joins the same curve.
+    """
+    parts = [str(row.get("model") or "?"), str(row.get("score_label") or "?")]
+    parts += [str(v) for v in (row.get("schema_version"), row.get("dataset_version")) if v]
+    return " · ".join(parts)
+
+
 @router.get("/api/bench-runs")
 async def api_bench_runs(
     request: Request,
@@ -123,7 +134,7 @@ async def api_bench_runs(
     """JSON API: bench_runs rows (any bench type), WITHOUT payloads.
 
     One row per complete run; ``score_primary`` is only comparable within
-    one ``score_label`` — the label is part of the row for that reason.
+    one ``series`` (model, score label, schema and dataset versions).
     Fetch a run's full payload via ``/api/bench-runs/{run_id}``.
     """
     state = request.app.state.app_state
@@ -144,6 +155,8 @@ async def api_bench_runs(
         until,
         limit,
     )
+    for row in rows:
+        row["series"] = run_series_key(row)
     return JSONResponse({"runs": rows, "count": len(rows)})
 
 

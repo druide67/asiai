@@ -717,11 +717,11 @@
         chartEl.style.display = '';
         emptyEl.style.display = 'none';
 
-        // One series per (model × score_label): scores are only comparable
-        // within one label, so the label is part of the series name.
+        // One series per key computed by the API (model, score label, schema
+        // and dataset versions): scores are only comparable within one.
         var byKey = {};
         scored.forEach(function(r) {
-            var key = r.model + ' · ' + (r.score_label || '?');
+            var key = r.series || (r.model + ' · ' + (r.score_label || '?'));
             if (!byKey[key]) byKey[key] = [];
             byKey[key].push(r);
         });
