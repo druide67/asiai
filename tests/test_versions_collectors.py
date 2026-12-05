@@ -204,3 +204,38 @@ def test_running_versions_skips_empty_and_errors():
 def test_running_versions_discovery_failure_is_safe():
     with mock.patch("asiai.cli._discover_engines", side_effect=RuntimeError("no net")):
         assert collectors.running_versions() == {}
+
+
+# --- process_version ----------------------------------------------------------
+
+
+def test_process_version_reads_the_keg_of_the_serving_process():
+    spec = EngineVersionSpec("llamacpp", brew_formula="llama.cpp")
+    with mock.patch(
+        "asiai.collectors.system.running_engine_version", return_value="0.7.0"
+    ) as running:
+        assert collectors.process_version("http://localhost:8080", spec) == "0.7.0"
+    running.assert_called_once_with("http://localhost:8080", ("llama.cpp",), ())
+
+
+def test_process_version_is_none_when_the_process_is_unreadable():
+    spec = EngineVersionSpec("llamacpp", brew_formula="llama.cpp")
+    with mock.patch("asiai.collectors.system.running_engine_version", return_value=""):
+        assert collectors.process_version("http://localhost:8080", spec) is None
+    with mock.patch("asiai.collectors.system.running_engine_version", side_effect=OSError("ps")):
+        assert collectors.process_version("http://localhost:8080", spec) is None
+
+
+def test_process_version_needs_a_url_and_a_package_source():
+    with mock.patch("asiai.collectors.system.running_engine_version") as running:
+        assert collectors.process_version("", EngineVersionSpec("x", brew_formula="x")) is None
+        assert collectors.process_version("http://localhost:1", EngineVersionSpec("x")) is None
+    running.assert_not_called()
+
+
+def test_running_engines_keeps_the_base_url():
+    fake = mock.Mock(base_url="http://localhost:8080")
+    fake.name = "llamacpp"
+    fake.version.return_value = "b1-b019be0"
+    with mock.patch("asiai.cli._discover_engines", return_value=[fake]):
+        assert collectors.running_engines() == {"llamacpp": ("b1-b019be0", "http://localhost:8080")}

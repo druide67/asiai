@@ -21,7 +21,7 @@ From those it derives a status:
 | `upgrade-available` | a newer version exists upstream |
 | `running-stale` | the **running process predates the installed binary** — you upgraded but didn't restart. A restart reconciles it. |
 | `not-installed` | nothing installed and nothing running |
-| `unknown` | a version string couldn't be parsed, or there's nothing to compare against |
+| `unknown` | a version string couldn't be parsed, there's nothing to compare against, or the running process could not be checked against the installed version |
 
 ## CLI
 
@@ -55,11 +55,21 @@ llama.cpp` bumped the binary, but the `llama-server` process you started
 last week is still the old build. The fix is `aisctl restart llamacpp`
 (or whatever your engine is), not another upgrade.
 
-llama.cpp reports two kinds of version: a release number (`1.0.0`, what
-Homebrew installs) and the build string its server answers
-(`b1-b019be0`). The two cannot be ordered against each other, so a row
-that pairs them is never marked `running-stale`; the row still shows both
-values.
+llama.cpp reports two kinds of version: a release number (`1.0.0` or
+`0.5.0`, what Homebrew installs) and the build string its server answers
+(`b1-b019be0`). The two cannot be ordered against each other. For such a
+row `asiai versions` reads the Homebrew keg the running process was
+started from and compares that to the installed version:
+
+- the keg differs from the installed version: `running-stale`;
+- the keg is the installed version: `up-to-date` (or `upgrade-available`);
+- the process does not reveal its keg: `unknown`, never `up-to-date`, with
+  the note `running process not verified against installed version` under
+  the table and in the `notes` field of `--json`. `asiai doctor` counts the
+  row as an unverified process.
+
+The JSON output carries the version read from the process as
+`running_process`; it is `null` when the served string was comparable.
 
 ## Web dashboard
 

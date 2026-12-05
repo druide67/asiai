@@ -1,6 +1,6 @@
 """Collect the three version coordinates: running, installed, available.
 
-- ``running_versions`` reuses the engine adapters' ``version()`` methods.
+- ``running_engines`` reuses the engine adapters' ``version()`` methods.
 - ``installed_version`` consolidates the brew/pip/version-cmd/app-bundle
   logic that ``doctor.py`` previously duplicated per engine (DRY).
 - ``brew_outdated`` runs a single ``brew outdated --json=v2`` against the
@@ -47,7 +47,31 @@ def _brew_bin() -> str | None:
 
 
 def running_versions(urls: list[str] | None = None) -> dict[str, str]:
-    """Map ``engine_name -> running version`` for every detected engine.
+    """Map ``engine_name -> running version`` for every detected engine."""
+    return {name: version for name, (version, _url) in running_engines(urls).items()}
+
+
+def process_version(base_url: str, spec: EngineVersionSpec) -> str | None:
+    """Version of the process serving *base_url*, read from the process itself.
+
+    Used when the served version string cannot be ordered against the
+    installed one. ``None`` when the process does not reveal it.
+    """
+    from asiai.collectors.system import running_engine_version
+
+    formulas = (spec.brew_formula,) if spec.brew_formula else ()
+    dists = (spec.pip_package.replace("-", "_"),) if spec.pip_package else ()
+    if not base_url or not (formulas or dists):
+        return None
+    try:
+        return running_engine_version(base_url, formulas, dists) or None
+    except Exception as e:  # noqa: BLE001 — a failed reading is an unknown, not a crash
+        logger.debug("process version failed for %s: %s", spec.engine_name, e)
+        return None
+
+
+def running_engines(urls: list[str] | None = None) -> dict[str, tuple[str, str]]:
+    """Map ``engine_name -> (running version, base URL)`` for detected engines.
 
     Reuses ``cli._discover_engines`` (imported locally to avoid a
     ``cli -> versions -> cli`` import cycle) and each adapter's
@@ -55,7 +79,7 @@ def running_versions(urls: list[str] | None = None) -> dict[str, str]:
     """
     from asiai.cli import _discover_engines
 
-    out: dict[str, str] = {}
+    out: dict[str, tuple[str, str]] = {}
     try:
         engines = _discover_engines(urls)
     except Exception as e:  # noqa: BLE001 — detection must never crash the report
@@ -71,7 +95,7 @@ def running_versions(urls: list[str] | None = None) -> dict[str, str]:
         if ver:
             # If the same engine type is detected on multiple ports, keep the
             # first non-empty version (they should agree for one binary).
-            out.setdefault(engine.name, ver)
+            out.setdefault(engine.name, (ver, str(getattr(engine, "base_url", "") or "")))
     return out
 
 

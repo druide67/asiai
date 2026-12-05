@@ -9,7 +9,13 @@ from __future__ import annotations
 
 import pytest
 
-from asiai.versions.compare import comparable, compare, derive_status, normalize
+from asiai.versions.compare import (
+    comparable,
+    compare,
+    derive_status,
+    normalize,
+    running_unverified,
+)
 from asiai.versions.models import EngineVersionReport, VersionStatus
 
 # --- normalize -------------------------------------------------------------
@@ -166,7 +172,7 @@ def test_comparable_accepts_same_coordinate():
 
 def test_status_served_build_string_is_not_stale_against_release_number():
     r = _report(installed="1.0.0", running="b1-b019be0", available="1.0.0")
-    assert derive_status(r, "llamacpp_build") == VersionStatus.UP_TO_DATE
+    assert derive_status(r, "llamacpp_build") != VersionStatus.RUNNING_STALE
 
 
 def test_status_release_number_still_detects_a_stale_process():
@@ -221,3 +227,33 @@ def test_status_sub_one_release_is_not_stale_against_a_served_build_string():
     assert comparable("0.5.0", "b1-b019be0", "llamacpp_build") is False
     r = _report(installed="0.5.0", running="b1-b019be0", available="0.5.0")
     assert derive_status(r, "llamacpp_build") != VersionStatus.RUNNING_STALE
+
+
+# --- served string that cannot be ordered against the installed version ------
+
+
+def test_status_unverified_process_is_unknown_not_up_to_date():
+    r = _report(installed="1.0.0", running="b1-b019be0", available="1.0.0")
+    assert running_unverified(r, "llamacpp_build") is True
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UNKNOWN
+
+
+def test_status_process_version_reveals_a_stale_process():
+    r = _report(installed="1.0.0", running="b1-b019be0", running_process="0.7.0", available="1.0.0")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.RUNNING_STALE
+
+
+def test_status_process_version_confirms_up_to_date():
+    r = _report(installed="1.0.0", running="b1-b019be0", running_process="1.0.0", available="1.0.0")
+    assert running_unverified(r, "llamacpp_build") is False
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UP_TO_DATE
+
+
+def test_status_unverified_process_without_upstream_is_unknown():
+    r = _report(installed="3.2.1", running="nightly", notes="no_upstream")
+    assert derive_status(r) == VersionStatus.UNKNOWN
+
+
+def test_running_unverified_is_false_without_a_live_process():
+    assert running_unverified(_report(installed="1.0.0", available="1.0.0")) is False
+    assert running_unverified(_report(installed="1.0.0", running="1.0.0")) is False

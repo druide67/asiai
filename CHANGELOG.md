@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **`asiai versions` no longer marks llama.cpp `running-stale`** when the server answers a build string (`b1-b019be0`) and the formula a release number (`1.0.0`).
+- **`asiai versions` no longer reports `up-to-date` for a process it cannot check**: it reads the Homebrew keg of the serving process, else reports `unknown` with a note. JSON adds `running_process`.
 - **`asiai versions` reads llama.cpp releases below 1.0 as release numbers**: `0.4.1` against `0.5.0` is an upgrade. Only `0.0.N` is a legacy build counter.
 - **The sampling gates read `temperature` and `seed` from Ollama's `options`**: a temperature set there no longer fails `determinism`.
 - **`max_tokens_default` is the budget sent** when `--extra-body` carries `max_tokens`.

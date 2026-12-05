@@ -12,8 +12,13 @@ import argparse
 import concurrent.futures
 import json as _json
 
-from asiai.versions.collectors import brew_outdated, installed_version, running_versions
-from asiai.versions.compare import derive_status
+from asiai.versions.collectors import (
+    brew_outdated,
+    installed_version,
+    process_version,
+    running_engines,
+)
+from asiai.versions.compare import RUNNING_UNVERIFIED_NOTE, derive_status, running_unverified
 from asiai.versions.models import EngineVersionReport
 from asiai.versions.registry import load_specs, provider_keys
 from asiai.versions.upstream import fetch_all
@@ -40,7 +45,7 @@ def collect_reports(
     if engine:
         specs = {k: v for k, v in specs.items() if k == engine}
 
-    running = running_versions(urls)
+    running = running_engines(urls)
     outdated = brew_outdated()  # offline, single subprocess
 
     # Resolve installed versions concurrently — each lookup shells out to
@@ -64,7 +69,7 @@ def collect_reports(
 
     for name, spec in items:
         inst = installed_by_name.get(name)
-        run = running.get(name)
+        run, run_url = running.get(name, (None, ""))
         notes = "no_upstream" if spec.no_upstream else ""
 
         avail: str | None = None
@@ -111,6 +116,10 @@ def collect_reports(
                 by_name[ename].notes = f"{existing}; {note}".lstrip("; ") if existing else note
 
     for r in reports:
+        if running_unverified(r, r.version_scheme):
+            r.running_process = process_version(running[r.engine_name][1], specs[r.engine_name])
+            if running_unverified(r, r.version_scheme):
+                r.notes = f"{r.notes}; {RUNNING_UNVERIFIED_NOTE}".lstrip("; ")
         r.status = derive_status(r, r.version_scheme)
 
     return reports

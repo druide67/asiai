@@ -814,10 +814,12 @@ def _check_versions() -> CheckResult:
     Strictly offline (``check_upstream=False``) so ``doctor`` stays fast: it
     only adds a single ``brew outdated`` subprocess plus the reachability
     probes doctor already performs. ``ok`` when nothing needs attention,
-    ``warn`` when upgrades are available or a running process is stale.
+    ``warn`` when upgrades are available or a running process is stale or
+    could not be checked against the installed version.
     """
     try:
         from asiai.versions.cli import collect_reports
+        from asiai.versions.compare import RUNNING_UNVERIFIED_NOTE
         from asiai.versions.models import VersionStatus
 
         reports = collect_reports(check_upstream=False)
@@ -827,8 +829,9 @@ def _check_versions() -> CheckResult:
 
     upgrades = [r for r in reports if r.status == VersionStatus.UPGRADE_AVAILABLE]
     stale = [r for r in reports if r.status == VersionStatus.RUNNING_STALE]
+    unverified = [r for r in reports if RUNNING_UNVERIFIED_NOTE in (r.notes or "")]
 
-    if not upgrades and not stale:
+    if not upgrades and not stale and not unverified:
         return CheckResult("engine", "Versions", "ok", "all detected engines up-to-date")
 
     parts = []
@@ -838,6 +841,9 @@ def _check_versions() -> CheckResult:
     if stale:
         names = ", ".join(r.display or r.engine_name for r in stale)
         parts.append(f"{len(stale)} stale process(es): {names}")
+    if unverified:
+        names = ", ".join(r.display or r.engine_name for r in unverified)
+        parts.append(f"{len(unverified)} unverified process(es): {names}")
     return CheckResult(
         "engine",
         "Versions",

@@ -76,12 +76,16 @@ class EngineVersionReport:
     # Carried through so the renderer / web can pick the right compare
     # semantics without re-loading the spec.
     version_scheme: str = "semver"
+    # Version read from the running process itself, set only when the served
+    # string cannot be ordered against the installed one.
+    running_process: str | None = None
 
     def to_dict(self) -> dict:
         return {
             "engine_name": self.engine_name,
             "display": self.display,
             "running": self.running,
+            "running_process": self.running_process,
             "installed": self.installed,
             "available": self.available,
             "status": self.status.value,

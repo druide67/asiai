@@ -337,6 +337,17 @@ def render_versions(reports: list, check_upstream: bool = False) -> None:
         for label, url in links:
             print(f"  {dim(f'{label}: {url}')}")
 
+    noted = [
+        (r.display or r.engine_name, note)
+        for r in visible
+        for note in (n.strip() for n in (r.notes or "").split(";"))
+        if note and note != "no_upstream"
+    ]
+    if noted:
+        print()
+        for label, note in noted:
+            print(f"  {yellow(f'{label}: {note}')}")
+
     print()
     if not check_upstream:
         print(
