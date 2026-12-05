@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Upgrade notes
 
 - **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
-- **To keep the earlier behaviour, name the gates**: `--fail-on-gate output_validity,thinking` enforces those two only. Other failed gates are still printed, and the exit code stays 0.
+- **To keep the earlier behaviour, name the gates.** Names depend on the bench type: `--fail-on-gate output_validity,thinking` fits the agentic bench only. Lists are in `docs/methodology.md` (Quality gates) and `docs/dev-quality-benchmarks.md`.
 - **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation`, `request_errors` and `not_run`, where 1.34.0 emitted none.
 - **`asiai bench --thinking-ablation --fail-on-gate` now has a gate to enforce**: `not_run`, where 1.34.0 emitted none.
 

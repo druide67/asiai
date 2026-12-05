@@ -196,11 +196,16 @@ output keeps full per-sample detail so a leaderboard or regression tracker can
 refuse to publish the result. The exit code stays 0 unless `--fail-on-gate` is
 set: bare, it enforces every gate the run emitted; with a comma-separated list
 (`--fail-on-gate output_validity,thinking`) only those. A failed enforced gate
-exits with code 2. A name the bench type cannot emit is refused before the run.
+exits with code 2. Gate names depend on the bench type: a name the bench type
+cannot emit is refused before the run, so the example above is valid on the
+agentic bench only.
 
-The standard bench emits `thermal`, `memory_pressure`, `energy_provenance`,
-`energy_thermal`, `sampling_not_applied` and `determinism`. The code and
-instruct benches have their own gates, described in
+The agentic bench emits the gates listed above. The standard bench emits
+`thermal`, `memory_pressure`, `energy_provenance`, `energy_thermal`,
+`sampling_not_applied` and `determinism`. The burst bench emits `errors`,
+`memory_pressure`, `output_validity` and `thermal`. The language bench emits
+`dataset_coverage` and `fluency_judge`. The code, instruct and thinking-ablation
+benches have their own gates, described in
 [Dev-Quality Benchmarks](dev-quality-benchmarks.md#gates-and-options).
 
 ### Reproducible cold starts (opt-in `aisctl` integration)

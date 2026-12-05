@@ -98,3 +98,14 @@ def test_no_doc_still_says_power_comes_from_sudo_powermetrics():
             if re.search(r"watts? \(`sudo powermetrics`\)", line):
                 offenders.append(f"{md.name}: {line.strip()[:80]}")
     assert not offenders, offenders
+
+
+def test_every_gate_name_fail_on_gate_accepts_is_listed_in_the_docs():
+    from asiai.benchmark.result_model import DOCUMENTED_GATES
+
+    pages = (DOCS / "methodology.md").read_text() + (DOCS / "dev-quality-benchmarks.md").read_text()
+    missing = {
+        bench_type: sorted(name for name in names if f"`{name}`" not in pages)
+        for bench_type, names in DOCUMENTED_GATES.items()
+    }
+    assert not any(missing.values()), missing
