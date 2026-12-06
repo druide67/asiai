@@ -36,7 +36,7 @@ asiai bench -m qwen3.5 --runs 3 --power
 | **tok/s** | Generierungsgeschwindigkeit (Tokens/Sek.), ohne Prompt-Verarbeitung |
 | **TTFT** | Time to First Token — Prompt-Verarbeitungslatenz |
 | **Power** | GPU-Leistungsaufnahme in Watt (`sudo powermetrics`) |
-| **tok/s/W** | Energieeffizienz — Tokens pro Sekunde pro Watt |
+| **tok/s/W** | Tokens pro Sekunde pro Watt nur der GPU-Schiene (Legacy); die maßgebliche Effizienzangabe ist J/Token auf SoC-Leistung |
 | **Stability** | Lauf-zu-Lauf-Varianz: stabil (<5%), variabel (<10%), instabil (>10%) |
 | **VRAM** | Speicherbedarf — nativ (Ollama, LM Studio) oder geschätzt via `ri_phys_footprint` (alle Engines) |
 | **Thermal** | CPU-Throttling-Status und Geschwindigkeitsbegrenzung |

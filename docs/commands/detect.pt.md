@@ -47,7 +47,8 @@ Verifica portas padrão mais um range estendido:
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm ou llama.cpp |
-| 8000-8009 | oMLX ou vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx ou Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### Camada 3: Detecção de processos (fallback)

@@ -79,11 +79,13 @@ L'écart de 24ms représente la surcharge HTTP sur localhost. Cette surcharge es
 
 Puissance GPU moyenne pendant l'exécution, mesurée via le framework Apple IOReport Energy Model (sans sudo requis). Une mesure par moteur — pas de moyenne sur la session entière.
 
-### tok/s/W — Efficacité énergétique
+### tok/s/W — Efficacité sur le rail GPU seul
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` est le rail GPU seul, pas la puissance de la machine : la puissance du CPU, de la mémoire et du contrôleur mémoire n'est pas comptée, donc ce chiffre surestime l'efficacité et ne classe pas les moteurs. L'efficacité de référence est l'énergie par token sur la puissance du SoC.
 
 ### Variance — Stddev poolée
 
@@ -152,8 +154,9 @@ les tokenizers de la famille Qwen (~5.3 char/token sur prose anglaise).
 
 ### Quality gates
 
-Trois gates tournent en parallèle du bench et apparaissent dans
-`result["quality_gates"]` :
+Des gates tournent en parallèle du bench et apparaissent dans
+`result["quality_gates"]`. Une gate qui ne peut pas être jugée dans un run
+en est absente, jamais rapportée comme passée.
 
 - **`early_stop`** — flagge les phases où `completion_tokens` chute
   sous 50 % du `max_tokens` demandé sur au moins deux runs. Détecte
@@ -169,11 +172,48 @@ Trois gates tournent en parallèle du bench et apparaissent dans
 - **`duplicate_processes`** — un snapshot `ps` unique avant le bench
   rejette les runs où deux instances du même moteur tournent en
   parallèle, l'une risquant de se battre avec le bench pour le GPU.
+- **`other_engines_resident`** — un autre moteur d'inférence est résident
+  sur la machine au démarrage du bench. Le processus qui écoute sur le port
+  mesuré n'est jamais compté.
+- **`output_validity`** — part des runs dont la sortie passe les contrôles
+  de sortie déterministes, comparée au minimum que le run déclare.
+- **`session_replay`** — une phase qui prétend à un tour neuf a été servie
+  comme le rejeu exact d'une requête antérieure (`cached_tokens` couvre tout
+  le prompt).
+- **`bank_preload`** — le premier run à froid a rapporté des tokens
+  réutilisés : ce n'était donc pas un démarrage à froid.
+- **`thermal`** — la machine a throttlé pendant un run. Émise seulement
+  quand l'état thermique a pu être lu.
+- **`thinking`** — le régime de raisonnement n'est pas comparable : du
+  raisonnement a été streamé alors qu'il était demandé coupé ou n'était pas
+  demandé, ou le moteur ne sait pas le séparer de la réponse (statut
+  `unseparated`, voir
+  [Benchmark modes](bench-modes.md#thinking-gate-on-engines-that-do-not-separate-reasoning)).
+- **`sampling_not_applied`** — la température est positive, aucune seed
+  n'est fixée, et les runs d'un même prompt ont renvoyé des sorties
+  identiques, ou aucune paire de runs ne partageait un prompt.
+- **`determinism`** — les runs d'un même prompt à température 0 ont renvoyé
+  des sorties différentes. Non émise quand aucune paire de runs n'a été
+  comparée.
 
-Quand une gate déclenche, la CLI affiche un warning rouge sous la
-ligne de verdict et la sortie JSON garde tous les samples détaillés
-pour qu'un leaderboard ou un tracker de régression puisse refuser
-de publier le résultat.
+Quand une gate déclenche, la CLI affiche un warning sous la ligne de verdict
+et la sortie JSON garde tous les samples détaillés pour qu'un leaderboard ou
+un tracker de régression puisse refuser de publier le résultat. Le code de
+sortie reste 0 sauf si `--fail-on-gate` est passé : seul, il impose toutes
+les gates que le run a émises ; avec une liste séparée par des virgules
+(`--fail-on-gate output_validity,thinking`), seulement celles-là. Une gate
+imposée en échec donne le code de sortie 2. Les noms de gates dépendent du
+type de bench : un nom que le type de bench ne peut pas émettre est refusé
+avant le run, donc l'exemple ci-dessus n'est valide que sur le bench
+agentique.
+
+Le bench agentique émet les gates listées ci-dessus. Le bench standard émet
+`thermal`, `memory_pressure`, `energy_provenance`, `energy_thermal`,
+`sampling_not_applied` et `determinism`. Le bench burst émet `errors`,
+`memory_pressure`, `output_validity` et `thermal`. Le bench language émet
+`dataset_coverage` et `fluency_judge`. Les benchs code, instruct et
+thinking-ablation ont leurs propres gates, décrites dans
+[Dev-Quality Benchmarks](dev-quality-benchmarks.md).
 
 ### Cold start reproductible (intégration `aisctl` opt-in)
 

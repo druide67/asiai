@@ -68,11 +68,12 @@ class TestRun:
 
     def test_three_cells_with_metrics(self):
         out = self._run()
-        assert out["schema_version"] == "thinking-ablation-v1"
+        assert out["schema_version"] == "thinking-ablation-v2"
         cells = {c["config"]: c for c in out["cells"]}
         assert set(cells) == {"enable-off", "enable-on-preserve-on", "enable-on-preserve-off"}
         for c in cells.values():
             assert c["turns"] == len(ABLATION_TOOLCALL_TURNS)
+            assert c["turns_not_run"] == 0
             for k in (
                 "pct_clean",
                 "latency_ms_mean",
@@ -88,6 +89,32 @@ class TestRun:
         assert cells["enable-on-preserve-on"]["reasoning_chars_mean"] > 0
         assert cells["enable-on-preserve-off"]["reasoning_chars_mean"] > 0
 
+    def test_cut_tool_call_stops_the_conversation(self):
+        sent: list[int] = []
+
+        def cut_second(base_url, model, messages, **kw):
+            sent.append(len(messages))
+            res = _responder(base_url, model, messages, **kw)
+            if len(sent) == 2:
+                res.tool_calls = [{**_tc(), "arguments_raw": '{"pattern":"x'}]
+                res.finish_reason = "length"
+            return res
+
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=cut_second),
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            out = run_thinking_ablation("u", "e", "m")
+        total = len(ABLATION_TOOLCALL_TURNS)
+        first, second = out["cells"][0], out["cells"][1]
+        assert first["turns"] == 2
+        assert first["turns_not_run"] == total - 2
+        assert first["pct_clean"] == 50.0
+        # The next config starts a fresh conversation and runs in full.
+        assert sent[2] == 2
+        assert second["turns"] == total
+        assert second["turns_not_run"] == 0
+
     def test_writes_output(self, tmp_path):
         import json
 
@@ -97,7 +124,7 @@ class TestRun:
         ):
             run_thinking_ablation("u", "e", "m", out_path=str(tmp_path / "a.json"))
         saved = json.loads((tmp_path / "a.json").read_text())
-        assert saved["schema_version"] == "thinking-ablation-v1"
+        assert saved["schema_version"] == "thinking-ablation-v2"
         assert len(saved["cells"]) == 3
 
 
@@ -128,3 +155,81 @@ class TestAblationWorkloadIsolation:
         budgeted = [t for t in STRESS_TOOLCALL_TURNS if "max_tokens" in t]
         assert len(budgeted) >= 2
         assert all(t["max_tokens"] > 1024 for t in budgeted)
+
+
+class TestOutputBudget:
+    def _run(self, **kw):
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=_responder) as chat_mock,
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            out = run_thinking_ablation("u", "e", "m", **kw)
+        return out, {c.kwargs["max_tokens"] for c in chat_mock.call_args_list}
+
+    def test_default_budget_is_unchanged_and_recorded(self):
+        out, budgets = self._run()
+        assert budgets == {1024}
+        assert out["max_tokens_default"] == 1024
+
+    def test_exported_budget_is_the_one_extra_body_sends(self):
+        out, _ = self._run(max_tokens=4096, extra_body={"max_tokens": 300})
+        assert out["max_tokens_default"] == 300
+
+    def test_max_tokens_replaces_the_budget(self):
+        out, budgets = self._run(max_tokens=4096)
+        assert budgets == {4096}
+        assert out["max_tokens_default"] == 4096
+
+
+class TestNotRunGate:
+    """A stopped conversation fails ``not_run``; a full one passes it."""
+
+    def _result(self, cut: bool):
+        calls = {"n": 0}
+
+        def responder(base_url, model, messages, **kw):
+            calls["n"] += 1
+            res = _responder(base_url, model, messages, **kw)
+            if cut and calls["n"] == 2:
+                res.tool_calls = [{**_tc(), "arguments_raw": '{"pattern":"x'}]
+                res.finish_reason = "length"
+            return res
+
+        with (
+            patch("asiai.benchmark.thinking_ablation.chat", side_effect=responder),
+            patch("asiai.benchmark.thinking_ablation.collect_run_metadata", return_value={}),
+        ):
+            return run_thinking_ablation("u", "e", "m")
+
+    def _gate_rc(self, payload):
+        import argparse
+
+        from asiai.cli import _gate_exit_code
+
+        args = argparse.Namespace(export=None, fail_on_gate="not_run")
+        return _gate_exit_code(args, "thinking-ablation", payload)
+
+    def test_stopped_conversation_fails_the_gate_and_exits_2(self):
+        from asiai.benchmark.result_model import build_result
+
+        payload = self._result(cut=True)
+        gates = {g.name: g for g in build_result("thinking-ablation", payload).gates}
+        assert gates["not_run"].passed is False
+        assert f"{len(ABLATION_TOOLCALL_TURNS) - 2} turns" in gates["not_run"].detail
+        assert self._gate_rc(payload) == 2
+
+    def test_full_run_passes_the_gate_and_exits_0(self):
+        from asiai.benchmark.result_model import DOCUMENTED_GATES, build_result
+
+        payload = self._result(cut=False)
+        gates = build_result("thinking-ablation", payload).gates
+        assert [(g.name, g.passed) for g in gates] == [("not_run", True)]
+        assert {g.name for g in gates} == DOCUMENTED_GATES["thinking-ablation"]
+        assert self._gate_rc(payload) == 0
+
+    def test_stopped_config_shows_its_unplayed_turns_as_a_metric(self):
+        from asiai.benchmark.result_model import build_result
+
+        subject = build_result("thinking-ablation", self._result(cut=True)).subjects[0]
+        not_run = {m.key: m.value for m in subject.metrics}["turns_not_run"]
+        assert not_run == len(ABLATION_TOOLCALL_TURNS) - 2

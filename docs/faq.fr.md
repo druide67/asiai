@@ -4,7 +4,7 @@ description: "Questions courantes sur asiai : moteurs supportés, prérequis App
 type: faq
 faq:
   - q: "Qu'est-ce qu'asiai ?"
-    a: "asiai est un outil CLI open-source qui benchmarke et surveille les moteurs d'inférence LLM sur les Mac Apple Silicon. Il supporte 7 moteurs (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo) et mesure les tok/s, TTFT, la consommation électrique et l'utilisation VRAM."
+    a: "asiai est un outil CLI open-source qui benchmarke et surveille les moteurs d'inférence LLM sur les Mac Apple Silicon. Il supporte 12 moteurs (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo) et mesure les tok/s, TTFT, la consommation électrique et l'utilisation VRAM."
   - q: "Quel est le moteur LLM le plus rapide sur Apple Silicon ?"
     a: "Dans les benchmarks sur M4 Pro 64 Go avec Qwen3-Coder-30B, LM Studio (backend MLX) atteint 102 tok/s contre 70 tok/s pour Ollama — 46% plus rapide en génération de tokens. Cependant, Ollama a une latence time-to-first-token plus basse."
   - q: "Est-ce qu'asiai fonctionne sur les Mac Intel ?"
@@ -35,7 +35,7 @@ faq:
 
 **Qu'est-ce qu'asiai ?**
 
-asiai est un outil CLI open-source qui benchmarke et surveille les moteurs d'inférence LLM sur les Mac Apple Silicon. Il supporte 7 moteurs (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo) et mesure les tok/s, TTFT, la consommation électrique et l'utilisation VRAM avec zéro dépendance.
+asiai est un outil CLI open-source qui benchmarke et surveille les moteurs d'inférence LLM sur les Mac Apple Silicon. Il supporte 12 moteurs (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo) et mesure les tok/s, TTFT, la consommation électrique et l'utilisation VRAM avec zéro dépendance.
 
 **Est-ce qu'asiai fonctionne sur les Mac Intel ou Linux ?**
 

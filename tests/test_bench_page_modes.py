@@ -536,3 +536,91 @@ class TestModeModelPicker:
         assert "</script><script>alert(1)" not in resp.text
         # The name survives, unicode-escaped inside the JSON block.
         assert "\\u003c/script\\u003e" in resp.text
+
+
+# --- output budget and kept text ------------------------------------------------
+
+_RUNNERS = {
+    "code": ("asiai.benchmark.code_eval.run_code_eval", "code_results"),
+    "instruct": ("asiai.benchmark.instruct_eval.run_instruct_eval", "instruct_results"),
+    "thinking-ablation": ("asiai.benchmark.thinking_ablation.run_thinking_ablation", "cells"),
+}
+
+
+def _post_mode(client, app_state, bench_type, **fields):
+    target, results_key = _RUNNERS[bench_type]
+    payload = {"engine": "llamacpp", "model": "m", "started_at": NOW, results_key: {}}
+    data = {"bench_type": bench_type, "mode_engine": "llamacpp", **fields}
+    if bench_type == "code":
+        data["code_suites"] = "tool-call"
+    with patch(target, return_value=payload) as runner:
+        resp = client.post("/bench/run", data=data)
+        if resp.status_code == 200:
+            for _ in range(50):
+                if app_state.get_bench_snapshot()["done"]:
+                    break
+                time.sleep(0.05)
+    return resp, runner
+
+
+@pytest.mark.parametrize("bench_type", sorted(_RUNNERS))
+def test_blank_budget_keeps_the_built_in_budgets(client, app_state, bench_type):
+    resp, runner = _post_mode(client, app_state, bench_type, mode_max_tokens="")
+    assert resp.status_code == 200
+    assert runner.call_args.kwargs["max_tokens"] is None
+
+
+@pytest.mark.parametrize("bench_type", sorted(_RUNNERS))
+def test_budget_from_the_form_reaches_the_runner(client, app_state, bench_type):
+    resp, runner = _post_mode(client, app_state, bench_type, mode_max_tokens="8192")
+    assert resp.status_code == 200
+    assert runner.call_args.kwargs["max_tokens"] == 8192
+
+
+@pytest.mark.parametrize("bench_type", sorted(_RUNNERS))
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "1.5"])
+def test_invalid_budget_is_refused_before_the_run(client, app_state, bench_type, value):
+    resp, runner = _post_mode(client, app_state, bench_type, mode_max_tokens=value)
+    assert resp.status_code == 422
+    assert "max tokens" in resp.json()["error"]
+    assert not runner.called
+
+
+def test_budget_field_is_ignored_by_modes_without_a_turn_budget(client, app_state):
+    target = "asiai.benchmark.language_eval.run_language_eval"
+    payload = {"engine": "llamacpp", "model": "m", "started_at": NOW, "language_results": {}}
+    data = {
+        "bench_type": "language",
+        "mode_engine": "llamacpp",
+        "language": "fr",
+        "mode_max_tokens": "abc",
+    }
+    with patch(target, return_value=payload) as runner:
+        resp = client.post("/bench/run", data=data)
+        assert resp.status_code == 200
+        for _ in range(50):
+            if app_state.get_bench_snapshot()["done"]:
+                break
+            time.sleep(0.05)
+    assert "max_tokens" not in runner.call_args.kwargs
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"), [({}, False), ({"instruct_keep_text": "on"}, True)]
+)
+def test_keep_text_reaches_the_instruct_runner_only_when_ticked(
+    client, app_state, fields, expected
+):
+    resp, runner = _post_mode(client, app_state, "instruct", **fields)
+    assert resp.status_code == 200
+    assert runner.call_args.kwargs["keep_text"] is expected
+
+
+def test_keep_text_is_not_passed_to_the_code_runner(client, app_state):
+    _, runner = _post_mode(client, app_state, "code", instruct_keep_text="on")
+    assert "keep_text" not in runner.call_args.kwargs
+
+
+def test_bench_form_offers_the_budget_and_keep_text_fields(client):
+    html = client.get("/bench").text
+    assert 'name="mode_max_tokens"' in html and 'name="instruct_keep_text"' in html

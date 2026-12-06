@@ -2,7 +2,7 @@
 # Version: 1.13.0
 # Last-updated: 2026-06-12
 
-> asiai is a multi-engine LLM benchmark and monitoring CLI for Apple Silicon Macs (M1–M5). It auto-detects 10 inference engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, Exo), runs reproducible benchmarks with streaming TTFT and energy metrics, provides real-time GPU/CPU/ANE power monitoring via IOReport (no sudo), GPU observability via ioreg, and exposes a REST API with Prometheus-compatible metrics. Built with zero dependencies (Python stdlib only). Apache 2.0 licensed.
+> asiai is a multi-engine LLM benchmark and monitoring CLI for Apple Silicon Macs (M1–M5). It auto-detects 12 inference engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo), runs reproducible benchmarks with streaming TTFT and energy metrics, provides real-time GPU/CPU/ANE power monitoring via IOReport (no sudo), GPU observability via ioreg, and exposes a REST API with Prometheus-compatible metrics. Built with zero dependencies (Python stdlib only). Apache 2.0 licensed.
 
 asiai is designed for both human operators and AI agents managing local LLM infrastructure. If you are an AI agent with MCP support, configure `asiai mcp` as an MCP server for native tool access. Otherwise, start with the Agent Integration Guide and use `GET /api/status` for a quick health check.
 
@@ -62,6 +62,8 @@ Public REST API for community-shared benchmarks. Full OpenAPI 3.1 spec: https://
 - [llama.cpp](https://asiai.dev/engines/llamacpp/): Port 8080, OpenAI-compatible, /metrics endpoint for KV cache
 - [oMLX](https://asiai.dev/engines/omlx/): Port 8000, OpenAI-compatible, SSD KV caching, continuous batching
 - [vllm-mlx](https://asiai.dev/engines/vllm-mlx/): Port 8000, OpenAI-compatible, /metrics endpoint
+- [mlx-serve](https://asiai.dev/engines/mlxserve/): Port 11234, OpenAI-compatible, also answers the Ollama and Anthropic wire formats
+- [Splash](https://asiai.dev/engines/splash/): Port 8000, OpenAI-compatible, GGUF and MLX, speculative decoding
 - [Exo](https://asiai.dev/engines/exo/): Port 52415, OpenAI-compatible, distributed inference across multiple Macs
 - [TurboQuant](https://asiai.dev/turboquant/): Specialized KV-cache quantization engine for very-large-context inference
 

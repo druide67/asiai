@@ -149,10 +149,12 @@ asiai bench --quick --card --share    # 빠른 벤치 + 카드 + 공유
 - 스펙 배너: 양자화, RAM, GPU 코어, 컨텍스트 크기
 - 엔진별 tok/s 터미널 스타일 막대 차트
 - 델타 포함 승자 하이라이트 (예: "2.4x")
-- 메트릭 칩: tok/s, TTFT, 안정성, VRAM, 전력 (W + tok/s/W), 엔진 버전
+- 엔진별 메트릭 칩: TTFT, p90 tok/s, VRAM, 전력 (레일 이름 `SoC` 또는 `GPU`가 표시된 와트, 그리고 SoC 전력 기준 J/tok), 안정성
 - asiai 브랜딩
 
 SVG는 `~/.local/share/asiai/cards/`에 저장됩니다. `--share` 사용 시 API에서 PNG도 다운로드됩니다.
+
+MCP 도구 `run_benchmark`에 `card: true`를 지정하면 다른 카드가 그려집니다. 이 카드의 전력 칩은 표시된 레일 기준 tok/s/W를 보여 주며, 효율 칩은 두 엔진 모두 SoC 전력으로 측정된 경우에만 더 나은 엔진에 강조 표시됩니다.
 
 ## 커뮤니티 공유
 

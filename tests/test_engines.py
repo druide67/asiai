@@ -568,16 +568,19 @@ class TestLlamaCppEngine:
             engine = LlamaCppEngine("http://localhost:8080")
             assert engine.version() == "b4567"
 
-    def test_version_via_brew(self):
+    def test_version_from_props_string_build_info(self):
+        props = ({"build_info": "b1-b019be0"}, {})
+        with patch("asiai.engines.llamacpp.http_get_json", return_value=props):
+            assert LlamaCppEngine("http://localhost:8080").version() == "b1-b019be0"
+
+    def test_version_never_falls_back_to_the_installed_formula(self):
+        """A server built outside Homebrew must not report the formula's version."""
         with (
             patch("asiai.engines.llamacpp.http_get_json", return_value=(None, {})),
-            patch("asiai.engines.llamacpp.subprocess") as mock_sub,
+            patch("asiai.engines.llamacpp.running_engine_version", return_value="") as running,
         ):
-            mock_result = MagicMock()
-            mock_result.stdout = "llama.cpp 0.0.4567\n"
-            mock_sub.run.return_value = mock_result
-            engine = LlamaCppEngine("http://localhost:8080")
-            assert engine.version() == "0.0.4567"
+            assert LlamaCppEngine("http://localhost:8080").version() == ""
+            running.assert_called_once_with("http://localhost:8080", ("llama.cpp",))
 
     def _patch_running(self, models_id, props):
         """Patch /v1/models (parent adapter) + /props (llamacpp) responses."""
@@ -858,47 +861,30 @@ class TestMtplxEngine:
         engine = MtplxEngine("http://localhost:8005")
         assert engine.name == "mtplx"
 
-    def test_version_reads_the_serving_process(self):
-        # Keg 2.10.0, process serving from venv-2.8.3: the process wins.
-        health = {"mlx_runtime": {"path": "/opt/homebrew/var/mtplx/venv-2.8.3/lib/x.so"}}
-
-        class _Out:
-            stdout = "mtplx 2.10.0\n"
-
+    def test_version_reads_the_package_of_the_serving_process(self):
+        health = {"mlx_runtime": {"path": "/x/venv-2.8.3/lib/x.so"}}
         with (
             patch("asiai.engines.detect.http_get_json", return_value=(health, {})),
-            patch("asiai.engines.mtplx.subprocess.run", return_value=_Out()),
+            patch("asiai.engines.mtplx.running_engine_version", return_value="2.13.1") as running,
         ):
-            engine = MtplxEngine("http://localhost:8005")
-            assert engine.version() == "2.8.3"
+            assert MtplxEngine("http://localhost:8005").version() == "2.13.1"
+            running.assert_called_once_with("http://localhost:8005", ("mtplx",), ("mtplx",))
 
-    def test_version_via_brew_is_bare_and_warns(self, caplog):
-        # No serving process: the keg fallback answers with the BARE version
-        # (the field is parsed as a version downstream); the caveat goes to the log.
-        import logging
+    def test_version_falls_back_to_the_runtime_directory_name(self):
+        health = {"mlx_runtime": {"path": "/opt/homebrew/var/mtplx/venv-2.8.3/lib/x.so"}}
+        with (
+            patch("asiai.engines.detect.http_get_json", return_value=(health, {})),
+            patch("asiai.engines.mtplx.running_engine_version", return_value=""),
+        ):
+            assert MtplxEngine("http://localhost:8005").version() == "2.8.3"
 
-        class _Out:
-            stdout = "mtplx 2.0.2\n"
-
+    def test_version_never_falls_back_to_the_installed_formula(self):
         with (
             patch("asiai.engines.detect.http_get_json", return_value=(None, {})),
-            patch("asiai.engines.mtplx.subprocess.run", return_value=_Out()),
-            caplog.at_level(logging.WARNING, logger="asiai.engines.mtplx"),
+            patch("asiai.engines.mtplx.running_engine_version", return_value=""),
+            patch("subprocess.run", side_effect=AssertionError("no brew lookup")),
         ):
-            engine = MtplxEngine("http://localhost:8005")
-            assert engine.version() == "2.0.2"
-        assert "keg" in caplog.text and "2.0.2" in caplog.text
-
-    def test_version_not_installed(self):
-        class _Out:
-            stdout = ""
-
-        with (
-            patch("asiai.engines.detect.http_get_json", return_value=(None, {})),
-            patch("asiai.engines.mtplx.subprocess.run", return_value=_Out()),
-        ):
-            engine = MtplxEngine("http://localhost:8005")
-            assert engine.version() == ""
+            assert MtplxEngine("http://localhost:8005").version() == ""
 
     def test_generate_uses_chat_mode(self):
         chunks = [
@@ -986,6 +972,58 @@ class TestDetectCascade:
 
         assert engine == "llamacpp"
         assert version == "8180"
+
+    def test_detect_mlx_serve_despite_llamacpp_and_ollama_routes(self):
+        """mlx-serve answers /api/version, /health and /props; owned_by decides."""
+
+        def mock_get(url, timeout=5):
+            if "/api/version" in url:
+                return {"version": "26.11.4"}, {}
+            if "/v1/models" in url:
+                return {"data": [{"id": "Inkling-2-Mini", "owned_by": "mlx-serve"}]}, {}
+            if "/health" in url:
+                return {"status": "ok"}, {}
+            if "/props" in url:
+                return {"total_slots": 1}, {}
+            return None, {}
+
+        with patch("asiai.engines.detect.http_get_json", side_effect=mock_get):
+            engine, version = detect_engine_type("http://localhost:11234")
+
+        assert (engine, version) == ("mlxserve", "26.11.4")
+
+    def test_detect_mlx_serve_without_ollama_route(self):
+        def mock_get(url, timeout=5):
+            if "/v1/models" in url:
+                return {"data": [{"id": "m", "owned_by": "mlx-serve"}]}, {}
+            if "/health" in url:
+                return {"status": "ok"}, {}
+            if "/props" in url:
+                return {"total_slots": 1}, {}
+            return None, {}
+
+        with patch("asiai.engines.detect.http_get_json", side_effect=mock_get):
+            engine, version = detect_engine_type("http://localhost:11234")
+
+        assert (engine, version) == ("mlxserve", "")
+
+    def test_detect_splash_by_owned_by(self):
+        """Splash has /health but no /props: without owned_by it reads as mlx-lm."""
+
+        def fake_get(url, **kwargs):
+            if url.endswith("/v1/models"):
+                return {"data": [{"id": "m", "owned_by": "splash"}]}, {}
+            if url.endswith("/health"):
+                return {"status": "ok"}, {}
+            return None, {}
+
+        with (
+            patch("asiai.engines.detect.http_get_json", side_effect=fake_get),
+            patch("asiai.collectors.system.running_engine_version", return_value="1.7.2"),
+        ):
+            engine, version = detect_engine_type("http://localhost:8000")
+
+        assert (engine, version) == ("splash", "1.7.2")
 
     def test_detect_omlx_via_owned_by(self):
         """oMLX: /v1/models with owned_by:'omlx' -> detected as omlx."""

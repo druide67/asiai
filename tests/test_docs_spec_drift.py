@@ -62,7 +62,9 @@ def test_no_doc_or_module_presents_a_stale_agentic_schema_as_current():
         for line in path.read_text(errors="ignore").splitlines():
             for m in re.finditer(r"agentic-v(\d+)", line):
                 if int(m.group(1)) < live and not re.search(
-                    r"legacy|since|older|before|from schema.*to|→|->|v\d+\s*(→|->)", line, re.I
+                    r"legacy|since|depuis|older|before|from schema.*to|→|->|v\d+\s*(→|->)",
+                    line,
+                    re.I,
                 ):
                     offenders.append(f"{path.relative_to(src.parent.parent)}: {line.strip()[:90]}")
     assert not offenders, offenders
@@ -96,3 +98,14 @@ def test_no_doc_still_says_power_comes_from_sudo_powermetrics():
             if re.search(r"watts? \(`sudo powermetrics`\)", line):
                 offenders.append(f"{md.name}: {line.strip()[:80]}")
     assert not offenders, offenders
+
+
+def test_every_gate_name_fail_on_gate_accepts_is_listed_in_the_docs():
+    from asiai.benchmark.result_model import DOCUMENTED_GATES
+
+    pages = (DOCS / "methodology.md").read_text() + (DOCS / "dev-quality-benchmarks.md").read_text()
+    missing = {
+        bench_type: sorted(name for name in names if f"`{name}`" not in pages)
+        for bench_type, names in DOCUMENTED_GATES.items()
+    }
+    assert not any(missing.values()), missing

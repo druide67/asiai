@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.35.0](https://github.com/druide67/asiai/compare/v1.34.0...v1.35.0) — 2026-12-06
+
+### Upgrade notes
+
+- **`--fail-on-gate` without a list can now exit with code 2 where 1.34.0 exited 0.** It enforces every emitted gate, now including `determinism`, `sampling_not_applied`, `truncation`, `request_errors` and `not_run`.
+- **To keep the earlier behaviour, name the gates.** Names depend on the bench type: `--fail-on-gate output_validity,thinking` fits the agentic bench only. Lists are in `docs/methodology.md` (Quality gates) and `docs/dev-quality-benchmarks.md`.
+- **`asiai bench --instruct --fail-on-gate` now has gates to enforce**: the instruct bench emits `truncation`, `request_errors` and `not_run`, where 1.34.0 emitted none.
+- **`asiai bench --thinking-ablation --fail-on-gate` now has a gate to enforce**: `not_run`, where 1.34.0 emitted none.
+
+### Added
+
+- **`mlx-serve` and `Splash` engine adapters**: detection by the `owned_by` field of `/v1/models`, version source, `asiai doctor` check, documentation page. The default scan covers port 11234.
+- **A server answering `/api/version` with no model listed is Ollama only without `/props` and `/health`**; with either route it is detected as mlx-serve.
+- **`--max-tokens N`** (`--code`, `--instruct`, `--thinking-ablation`) replaces the generic per-turn output budget. Refused on other bench types. Exports record the budget sent as `max_tokens_default`.
+- **`--keep-text`** (`--instruct`) stores the judged text of every prompt and episode. Without it the export holds no model text.
+- **Gate `truncation`** (code and instruct): red when more than 5 % of scored tool-call turns, or of scored prompts and episodes, hit the length limit.
+- **Gate `request_errors`** (code and instruct): red when a request ended in an error, in any suite or block. Suites and blocks report `count_request_errors`.
+- **Gate `not_run`** (code, instruct and thinking-ablation): red when a planned turn or episode was not played.
+- **Gate `sampling_not_applied`** (agentic and standard): red when the temperature is positive, no seed is set and runs of one prompt return identical outputs, or share no prompt.
+- **Gate `determinism`** (agentic and standard): red when runs of one prompt at temperature 0 return different outputs. Not emitted when no pair was compared.
+- **Thinking status `unseparated`** (agentic): the engine streams reasoning inside the answer, so the `thinking` gate fails. It applies to mlx-serve on requests without tools; `--fail-on-gate thinking` cannot pass there.
+- **Instruct exports carry per-request evidence**: `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated`, and per-instruction or per-section verdicts. Blocks count `empty_responses` and `truncated_responses`.
+- **Standard exports keep cold and warm runs apart**: `cache_split` gives median decode rate, first-token time and prefill rate for runs with at most 32 cached tokens and for the others.
+- **Exports carry more per-run evidence**: `text_chars` in agentic and standard runs; `prompt_tokens`, `cached_tokens`, `reasoning_chars` and `text_sha256_16` in standard `raw_runs`; `session_nonce` in agentic exports.
+- **`tok_s_per_gpu_watt`** in agentic and burst exports: decode rate over the GPU rail alone.
+- **Results expose `turns_not_run`, `episodes_not_run`, `empty_responses` and `truncated_responses` as metrics**, so reports and cards can show them.
+- **Web bench form**: output budget for code, instruct and thinking-ablation; kept text for instruct.
+
+### Changed
+
+- **Agentic schema `agentic-v6`: one session per repetition.** A session line heads every system message: prompts grow by a few tokens, repetitions 2 to N start cold. `cold_warm_repeats` is gone.
+- **A conversation stops on an unusable tool call** (code, instruct, thinking-ablation): arguments that are not a JSON object. Later turns or episodes count as `turns_not_run` or `episodes_not_run`, outside every percentage.
+- **Code dataset `code-v3`**: stopped conversations change the denominators, so figures are not comparable with `code-v2`.
+- **Thinking-ablation schema `thinking-ablation-v2`**: `pct_clean` covers the turns played only, so figures are not comparable with `thinking-ablation-v1`.
+- **Instruct dataset `instruct-v2`**: an empty answer fails every instruction, and `number_sections` counts headings of the named level only (`##` by default). Scores are not comparable with `instruct-v1`.
+- **An empty answer is not honest and preserves no constraint** in `honesty-audit` and `constraint-preservation`; 1.34.0 passed both.
+- **`--fail-on-gate` names are checked before the bench runs**: a name the bench type cannot emit exits with code 2 and measures nothing.
+- **Power is read on macOS 27.2**, whose energy rails are named per instance. A required rail that counted no energy is absent: no SoC figure is published from it.
+- **The MCP card (`run_benchmark` with `card`) names the power rail** (`SoC` or `GPU`) and highlights an efficiency winner only when both engines were measured on SoC power.
+- **Engine version is read from the serving process** for llama.cpp, mlx-lm, mlx-vlm, MTPLX, oMLX and Rapid-MLX: its Homebrew keg, or its virtualenv when the package predates the process.
+- **llama.cpp and MTPLX no longer report the installed formula.** llama.cpp shows the `build_info` of `/props` (`b1-b019be0`, not `1.0.0`); both report nothing when the serving process cannot be read.
+
+### Deprecated
+
+- **`tok_s_per_watt`** in agentic and burst exports: it is the GPU rail alone. Read `tok_s_per_gpu_watt`; both carry the same value.
+
+### Fixed
+
+- **`asiai versions` no longer marks llama.cpp `running-stale`** when the server answers a build string (`b1-b019be0`) and the formula a release number (`1.0.0`).
+- **`asiai leaderboard --agentic` no longer ranks exports of different schemas together**: one tier block per `schema_version`, and a `schema` column in the grid.
+- **The History score chart draws one curve per schema and dataset version.** `/api/bench-runs` rows carry the key as `series`.
+- **`asiai versions` no longer reports `up-to-date` for a process it cannot check**: it reads the Homebrew keg of the serving process, else reports `unknown` with a note. JSON adds `running_process`.
+- **`asiai versions` reads llama.cpp releases below 1.0 as release numbers**: `0.4.1` against `0.5.0` is an upgrade. Only `0.0.N` is a legacy build counter.
+- **The sampling gates read `temperature` and `seed` from Ollama's `options`**: a temperature set there no longer fails `determinism`.
+- **`max_tokens_default` is the budget sent** when `--extra-body` carries `max_tokens`.
+- **The console prints `n/a`, not `None%`**, when every episode of a suite was left unplayed.
+- **A malformed `/v1/models` answer no longer breaks engine detection or the model listing.**
+- **An `/api/version` answer that is not a JSON object no longer breaks engine detection.**
+- **`other_engines_resident` never reports the process listening on the measured port**, whatever engine name the run was given.
+- **Reasoning is counted once** when an engine streams both `reasoning_content` and `reasoning` in one delta (agentic, standard, burst, code).
+- **The MCP card shows no efficiency the report refused**: its power chips come from the report averages, so a provenance refusal leaves no tok/s/W figure and no efficiency winner.
+- **No per-token or per-watt average survives a provenance refusal**: `avg_energy_per_token_j`, `avg_tok_s_per_soc_watt` and `avg_tok_per_sec_per_watt` are dropped with the `energy` block.
+
 ## [1.34.0](https://github.com/druide67/asiai/compare/v1.33.0...v1.34.0) — 2026-09-15
 
 ### Added

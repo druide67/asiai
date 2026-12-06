@@ -48,7 +48,7 @@ Doctor
 ## Controlli
 
 - **Sistema**: Rilevamento Apple Silicon, RAM, pressione memoria, stato termico
-- **Motore**: Raggiungibilità e versione per tutti i 7 motori supportati; parametri runtime di Ollama (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
+- **Motore**: Raggiungibilità e versione per nove motori (Ollama, LM Studio, mlx-lm, llama.cpp, vllm-mlx, oMLX, Exo, mlx-serve, Splash); parametri runtime di Ollama (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
 - **Database**: Versione schema SQLite, dimensione, timestamp dell'ultima entry
 - **Daemon**: Stato LaunchAgent per i servizi di monitoraggio e web
 - **Avvisi**: Configurazione URL webhook e connettività

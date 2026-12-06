@@ -48,7 +48,7 @@ Doctor
 ## 검사 항목
 
 - **System**: Apple Silicon 감지, RAM, 메모리 프레셔, 서멀 상태
-- **Engine**: 7개 지원 엔진의 접근성과 버전; Ollama 런타임 파라미터 (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
+- **Engine**: 9개 엔진(Ollama, LM Studio, mlx-lm, llama.cpp, vllm-mlx, oMLX, Exo, mlx-serve, Splash)의 접근성과 버전; Ollama 런타임 파라미터 (host, num_parallel, max_loaded_models, keep_alive, flash_attention)
 - **Database**: SQLite 스키마 버전, 크기, 마지막 항목 타임스탬프
 - **Daemon**: monitor 및 web 서비스의 LaunchAgent 상태
 - **Alerting**: 웹훅 URL 설정 및 연결성

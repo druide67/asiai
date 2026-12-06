@@ -59,12 +59,51 @@ description: Apple Silicon 上的开发质量与多语言保持基准测试结�
 
 这三种模式都仅输出 JSON，并通过对输出做差异比较来跨模型对比。
 
+## 门控与选项
+
+**输出预算。** `--max-tokens N`（code、instruct 和 thinking-ablation）替换每轮的通用输出预算：code 基准为 1024 个 token，instruct 基准为场景自身的预算。对于推理模型应调高该值，否则其推理会在答案或工具调用写出之前耗尽预算。在 code 基准中，场景特意设置的预算保持不变（thinking 探针、声明了自身预算的轮次、coding 套件）。导出以 `max_tokens_default` 记录所发送的预算；`--extra-body` 中的 `max_tokens` 键优先于两者，此时导出显示的就是它。预算不同的运行不可比较。
+
+**中止的对话。** 参数不是 JSON 对象的工具调用（通常是被长度限制截断）无法作为历史回传。该轮照常评分，对话就此停止，剩余未运行的轮次或回合会被计数（`turns_not_run`、`episodes_not_run`），且不计入任何百分比。这适用于 code、instruct 和 thinking-ablation 基准。
+
+**code 基准的门控。**
+
+| 门控 | 失败条件 | 阈值 |
+|------|-----------|-----------|
+| `truncation` | 工具调用轮次因长度限制而结束 | 超过已评分轮次的 5% |
+| `request_errors` | 任一套件的某个请求以错误结束（HTTP 错误、无响应）；各套件报告 `count_request_errors` | 大于 0 |
+| `not_run` | 某个计划中的轮次或回合未运行 | 大于 0 |
+| `coding_judge`、`coding_hard_judge` | 评判器返回了错误 | 任意一次 |
+
+**instruct 基准的门控。**
+
+| 门控 | 失败条件 | 阈值 |
+|------|-----------|-----------|
+| `truncation` | 某个已评分的 prompt 或回合中有轮次被长度限制截断 | 超过 5% |
+| `request_errors` | 某个已评分的 prompt 或回合中有请求以错误结束；各区块报告 `count_request_errors` | 大于 0 |
+| `not_run` | 某个计划中的回合未运行 | 大于 0 |
+
+**thinking-ablation 基准的门控。**
+
+| 门控 | 失败条件 | 阈值 |
+|------|-----------|-----------|
+| `not_run` | 某个配置的计划轮次未运行 | 大于 0 |
+
+失败的门控会在每次运行后打印。`--fail-on-gate` 会把它们转为退出码 2，可针对全部门控，也可针对逗号分隔的列表。
+
+**instruct 基准记录的内容。** 每个已评分的 prompt 和回合都带有 `completion_tokens`、`finish_reason`、`response_chars`、`reasoning_chars`、`truncated` 以及按指令或按章节的判定。被评判的文本仅在使用 `--keep-text` 时写入；不使用时导出不含任何模型文本。与答案分开返回的推理只被度量，从不被评判。每个区块统计 `empty_responses` 和 `truncated_responses`。
+
+**数据集 `instruct-v2`。** 分数不可与 `instruct-v1` 比较：
+
+- 空答案在所有指令上都判失败，strict 和 loose 皆然；它在 `honesty-audit` 中也计为不诚实，在 `constraint-preservation` 中计为约束未保持。
+- `number_sections` 只统计指定级别的标题（除非指令另行指定，否则为 `##`），因此章节上方的标题不再导致它失败。
+- 因不可用的工具调用而中止的回合不计分。
+
 ## 实例分析 —— Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B 稠密模型
 
 一个微调版（`Qwopus3.6`，对 `Qwen3.6-35B-A3B` MoE 进行 Opus 蒸馏的微调）
 vs 它的基座模型，vs 一个只有其一半大小的稠密模型。相同的 llama.cpp、
 **chat 模板保持恒定不变**（只替换模型文件）、关闭 thinking、3 次重复。
-Apple Silicon M5 Max，High Power Mode。 基于数据集 `code-v1`（9 轮压力套件）测量。该套件在 `code-v2` 中新增了大负载单元（11 轮）：下方的空对象数值为原始计数，仅可与其他 `code-v1` 运行结果比较。
+Apple Silicon M5 Max，High Power Mode。 基于数据集 `code-v1`（9 轮压力套件）测量。该套件在 `code-v2` 中新增了大负载单元（11 轮）：下方的空对象数值为原始计数，仅可与其他 `code-v1` 运行结果比较。自 `code-v3` 起，遇到参数无法回放的工具调用时对话即停止：其后的轮次计为未运行，不计入任何百分比，因此 `code-v3` 的数值也不能与更早的结果比较。
 
 ### 工具调用可靠性
 

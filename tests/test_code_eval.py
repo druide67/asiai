@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import pytest
+
 from asiai.benchmark import code_eval
 from asiai.benchmark.code_eval import (
     ChatResult,
@@ -360,6 +362,156 @@ class TestToolcallSuite:
         assert out["pct_clean"] < 100.0
 
 
+_CUT_RAW = '{"path":"config.py","edi'
+
+
+class _Recorder:
+    """Fake chat: records each request, cuts the tool call of request ``cut_at``."""
+
+    def __init__(self, cut_at=None, error_at=None):
+        self.cut_at = cut_at
+        self.error_at = error_at
+        self.requests: list[list[dict]] = []
+
+    def __call__(self, base_url, model, messages, **kw):
+        self.requests.append(json.loads(json.dumps(messages)))
+        n = len(self.requests)
+        if n == self.error_at:
+            return ChatResult(error="HTTP 500", error_body="boom")
+        if n == self.cut_at:
+            cut = _tc("edit_file", None, raw=_CUT_RAW, parse_error="JSONDecodeError: cut")
+            return ChatResult(tool_calls=[cut], finish_reason="length")
+        return _clean_chat(base_url, model, messages, **kw)
+
+
+def _run_toolcall(fake, repeats=1):
+    with patch("asiai.benchmark.code_eval.chat", side_effect=fake):
+        return code_eval._run_toolcall_suite(
+            "u", "m", repeats=repeats, extra_body=None, timeout=1, on_progress=None
+        )
+
+
+class TestUnusableToolCallStopsTheConversation:
+    def test_history_replayable(self):
+        from asiai.benchmark.code_eval import history_replayable
+
+        assert history_replayable(ChatResult(text="plain answer"))
+        assert history_replayable(ChatResult(tool_calls=[_tc("run_tests", {})]))
+        assert history_replayable(ChatResult(tool_calls=[_tc("run_tests", None, raw="")]))
+        assert not history_replayable(ChatResult(tool_calls=[_tc("edit_file", None, raw=_CUT_RAW)]))
+        assert not history_replayable(ChatResult(tool_calls=[_tc("edit_file", None, raw="[1]")]))
+        both = [_tc("run_tests", {}), _tc("edit_file", None, raw=_CUT_RAW)]
+        assert not history_replayable(ChatResult(tool_calls=both))
+
+    def test_normal_run_sends_the_same_requests(self):
+        fake = _Recorder()
+        out = _run_toolcall(fake)
+        total = len(TOOLCALL_TURNS)
+        assert len(fake.requests) == total
+        assert out["turns_scored"] == total
+        assert out["turns_not_run"] == 0
+        assert out["not_run"] == []
+        assert out["count_request_errors"] == 0
+        # History rebuilt by hand: raw arguments verbatim, one tool reply per call.
+        expected: list[dict] = [{"role": "system", "content": code_eval.TOOLCALL_SYSTEM}]
+        for turn in TOOLCALL_TURNS[:-1]:
+            raw = json.dumps(_VALID_ARGS[turn["expected_tool"]])
+            call = {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": turn["expected_tool"], "arguments": raw},
+            }
+            expected += [
+                {"role": "user", "content": turn["user"]},
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": "c1", "content": turn["tool_result"]},
+            ]
+        expected.append({"role": "user", "content": TOOLCALL_TURNS[-1]["user"]})
+        assert fake.requests[-1] == expected
+
+    def test_cut_turn_stops_the_conversation(self):
+        total = len(TOOLCALL_TURNS)
+        cut_at = 3
+        fake = _Recorder(cut_at=cut_at)
+        out = _run_toolcall(fake)
+        assert len(fake.requests) == cut_at
+        assert _CUT_RAW not in json.dumps(fake.requests)
+        assert out["turns_scored"] == cut_at
+        assert out["turns_not_run"] == total - cut_at
+        assert out["not_run"] == [{"repeat": 0, "turn": i} for i in range(cut_at, total)]
+        # The cut turn is scored as before; the turns not run enter no percentage.
+        assert out["per_turn"][-1]["json_valid"] is False
+        assert out["per_turn"][-1]["non_truncated"] is False
+        assert out["pct_json_valid"] == round(100.0 * (cut_at - 1) / cut_at, 1)
+        assert out["pct_non_truncated"] == round(100.0 * (cut_at - 1) / cut_at, 1)
+        assert out["pct_emitted"] == 100.0
+
+    def test_next_repeat_starts_a_fresh_conversation(self):
+        total = len(TOOLCALL_TURNS)
+        fake = _Recorder(cut_at=2)
+        out = _run_toolcall(fake, repeats=2)
+        assert len(fake.requests) == 2 + total
+        assert out["turns_scored"] == 2 + total
+        assert out["turns_not_run"] == total - 2
+        assert len(fake.requests[2]) == 2  # system + first user turn
+
+    def test_cut_on_the_last_turn_leaves_nothing_not_run(self):
+        total = len(TOOLCALL_TURNS)
+        out = _run_toolcall(_Recorder(cut_at=total))
+        assert out["turns_scored"] == total
+        assert out["turns_not_run"] == 0
+
+    def test_request_error_is_counted_and_does_not_stop(self):
+        total = len(TOOLCALL_TURNS)
+        fake = _Recorder(error_at=2)
+        out = _run_toolcall(fake)
+        assert len(fake.requests) == total
+        assert out["count_request_errors"] == 1
+        assert out["turns_not_run"] == 0
+        assert out["per_turn"][1]["error"] == "HTTP 500"
+
+
+class TestRecoveryStopsOnUnusableToolCall:
+    def _run(self, fake, repeats=1):
+        with patch("asiai.benchmark.code_eval.chat", side_effect=fake):
+            return code_eval._run_recovery_suite(
+                "u", "m", repeats=repeats, extra_body=None, timeout=1, on_progress=None
+            )
+
+    def test_normal_episode_is_scored(self):
+        fake = _Recorder()
+        out = self._run(fake)
+        assert out["episodes"] == 1
+        assert out["episodes_not_run"] == 0
+        assert len(fake.requests) == len(code_eval.RECOVERY_CONTEXT_TURNS) + 2
+
+    def test_cut_context_turn_leaves_the_episode_not_run(self):
+        fake = _Recorder(cut_at=1)
+        out = self._run(fake, repeats=2)
+        assert _CUT_RAW not in json.dumps(fake.requests)
+        assert out["episodes"] == 1
+        assert out["episodes_not_run"] == 1
+        assert out["pct_recovered"] in (0.0, 100.0)  # one scored episode only
+        assert len(out["per_episode"]) == 1
+
+    def test_cut_on_the_last_observed_turn_is_still_scored(self):
+        last = len(code_eval.RECOVERY_CONTEXT_TURNS) + 1 + code_eval.RECOVERY_OBSERVE_TURNS
+
+        def loops_then_cut(base_url, model, messages, **kw):
+            fake.requests.append(json.loads(json.dumps(messages)))
+            if len(fake.requests) == last:
+                cut = _tc("edit_file", None, raw=_CUT_RAW, parse_error="JSONDecodeError: cut")
+                return ChatResult(tool_calls=[cut], finish_reason="length")
+            return ChatResult(tool_calls=[_tc("run_tests", {"filter": "x"})])
+
+        fake = _Recorder()
+        out = self._run(loops_then_cut)
+        assert len(fake.requests) == last
+        assert out["episodes"] == 1
+        assert out["episodes_not_run"] == 0
+        assert out["pct_recovered"] == 0.0
+
+
 class TestRecoveryScorer:
     def test_recovered(self):
         loop = ChatResult(tool_calls=[_tc("run_tests", {"filter": "x"})])
@@ -491,7 +643,7 @@ def test_run_code_eval_schema_and_metadata():
             engine_version="b9430",
         )
     assert out["schema_version"] == "code-v1"
-    assert out["dataset_version"] == "code-v2"
+    assert out["dataset_version"] == "code-v3"
     assert out["suites"] == ["tool-call"]
     assert out["hw_chip"] == "Apple M5 Max"
     assert "tool_call" in out["code_results"]
@@ -513,3 +665,178 @@ def test_run_code_eval_writes_output(tmp_path):
     saved_clean = saved["code_results"]["tool_call"]["pct_clean"]
     out_clean = out["code_results"]["tool_call"]["pct_clean"]
     assert saved_clean == out_clean
+
+
+# --- per-turn output budget ---------------------------------------------------
+
+
+def _run_all_deterministic(**kw) -> tuple[dict, dict[str, set[int]]]:
+    """Run every deterministic suite → (result, budgets sent per user turn)."""
+    seen: dict[str, set[int]] = {}
+
+    # The history list is mutated after each call: read the turn at call time.
+    def recording_chat(base_url, model, messages, **kwargs):
+        seen.setdefault(messages[-1]["content"], set()).add(kwargs["max_tokens"])
+        return _clean_chat(base_url, model, messages, **kwargs)
+
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=recording_chat),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_code_eval(
+            "u", "e", "m", suites=["tool-call", "tool-call-stress", "recovery", "thinking"], **kw
+        )
+    return out, seen
+
+
+def _declared_budgets() -> dict[str, int]:
+    from asiai.benchmark.code_eval_scenarios import STRESS_TOOLCALL_TURNS, THINKING_PROBES
+
+    declared = {t["user"]: t["max_tokens"] for t in STRESS_TOOLCALL_TURNS if "max_tokens" in t}
+    declared.update({p["user"]: p["max_tokens"] for p in THINKING_PROBES})
+    return declared
+
+
+def test_default_budget_is_unchanged_and_recorded():
+    out, seen = _run_all_deterministic()
+    assert out["max_tokens_default"] == code_eval.DEFAULT_MAX_TOKENS == 1024
+    declared = _declared_budgets()
+    for user, budgets in seen.items():
+        assert budgets == {declared.get(user, 1024)}, user
+
+
+def test_exported_budget_is_the_one_extra_body_sends():
+    """``extra_body`` wins in the payload, so it wins in the export too."""
+    sent: list[dict] = []
+
+    def capture(req, timeout, result):
+        sent.append(json.loads(req.data))
+        return result
+
+    with patch("asiai.benchmark.code_eval._chat_stream", side_effect=capture):
+        chat("http://x", "m", [], max_tokens=1024, extra_body={"max_tokens": 300})
+    assert sent[0]["max_tokens"] == 300
+    out, _ = _run_all_deterministic(max_tokens=8192, extra_body={"max_tokens": 300})
+    assert out["max_tokens_default"] == 300
+
+
+def test_extra_body_without_max_tokens_leaves_the_exported_budget_alone():
+    out, _ = _run_all_deterministic(max_tokens=8192, extra_body={"seed": 1})
+    assert out["max_tokens_default"] == 8192
+    assert code_eval.sent_max_tokens(None, None) is None
+
+
+def test_max_tokens_replaces_the_generic_budget_only():
+    out, seen = _run_all_deterministic(max_tokens=8192)
+    assert out["max_tokens_default"] == 8192
+    declared = _declared_budgets()
+    assert len(declared) >= 5  # the scenario-declared budgets this test protects
+    for user, budget in declared.items():
+        assert seen[user] == {budget}, user
+    generic = {u: b for u, b in seen.items() if u not in declared}
+    assert generic and all(b == {8192} for b in generic.values())
+
+
+def test_max_tokens_leaves_the_coding_suite_and_judge_alone():
+    def coding_chat(base_url, model, messages, **kw):
+        return ChatResult(text="{}", finish_reason="stop")
+
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=coding_chat) as chat_mock,
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        run_code_eval(
+            "u", "e", "m", suites=["coding"], judge_url="j", judge_model="jm", max_tokens=8192
+        )
+    assert {c.kwargs["max_tokens"] for c in chat_mock.call_args_list} == {4096, 1024}
+
+
+def test_extra_body_max_tokens_still_wins_over_the_budget():
+    import io
+
+    sent = {}
+
+    def fake_urlopen(req, timeout=None):
+        sent.update(json.loads(req.data))
+        return io.BytesIO(b"data: [DONE]\n")
+
+    with patch("asiai.benchmark.code_eval.urllib.request.urlopen", side_effect=fake_urlopen):
+        code_eval.chat("http://u", "m", [], max_tokens=8192, extra_body={"max_tokens": 32})
+    assert sent["max_tokens"] == 32
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, "8"])
+def test_invalid_max_tokens_is_refused_before_any_request(bad):
+    with patch("asiai.benchmark.code_eval.chat") as chat_mock:
+        with pytest.raises(ValueError, match="max_tokens"):
+            run_code_eval("u", "e", "m", suites=["tool-call"], max_tokens=bad)
+    chat_mock.assert_not_called()
+
+
+# --- request errors: every suite counts them, the gate reads them all --------
+
+
+def _failing_chat(base_url, model, messages, **kw):
+    return ChatResult(error="HTTP 500", error_body="boom")
+
+
+def _run_all_suites(fake):
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=fake),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        return run_code_eval("u", "e", "m", suites=list(code_eval.ALL_SUITES))
+
+
+def _code_gate_rc(payload, selected="request_errors"):
+    import argparse
+
+    from asiai.cli import _gate_exit_code
+
+    args = argparse.Namespace(export=None, fail_on_gate=selected)
+    return _gate_exit_code(args, "code", payload)
+
+
+def _request_errors_gate(payload):
+    from asiai.benchmark.result_model import build_result
+
+    return {g.name: g for g in build_result("code", payload).gates}["request_errors"]
+
+
+@pytest.mark.parametrize("suite", ["recovery", "thinking", "coding", "coding-hard"])
+def test_suite_where_every_request_fails_is_red_and_exits_2(suite):
+    with (
+        patch("asiai.benchmark.code_eval.chat", side_effect=_failing_chat),
+        patch("asiai.benchmark.code_eval.collect_run_metadata", return_value={}),
+    ):
+        out = run_code_eval("u", "e", "m", suites=[suite])
+    block = out["code_results"][suite.replace("-", "_")]
+    assert block["count_request_errors"] == block["requests"] > 0
+    gate = _request_errors_gate(out)
+    assert gate.passed is False
+    assert f"{block['requests']} of {block['requests']} requests" in gate.detail
+    assert _code_gate_rc(out) == 2
+
+
+def test_full_run_where_every_request_fails_exits_2():
+    out = _run_all_suites(_failing_chat)
+    assert all(b["count_request_errors"] > 0 for b in out["code_results"].values())
+    assert _code_gate_rc(out) == 2
+    assert _code_gate_rc(out, selected="all") == 2
+
+
+def test_healthy_full_run_counts_no_request_error_and_exits_0():
+    out = _run_all_suites(_clean_chat)
+    assert all(b["count_request_errors"] == 0 for b in out["code_results"].values())
+    assert _request_errors_gate(out).passed is True
+    assert _code_gate_rc(out) == 0
+
+
+def test_recovery_counts_the_requests_of_an_episode_that_was_not_scored():
+    fake = _Recorder(cut_at=2, error_at=1)
+    with patch("asiai.benchmark.code_eval.chat", side_effect=fake):
+        out = code_eval._run_recovery_suite(
+            "u", "m", repeats=1, extra_body=None, timeout=1, on_progress=None
+        )
+    assert out["episodes_not_run"] == 1
+    assert out["requests"] == 2 and out["count_request_errors"] == 1

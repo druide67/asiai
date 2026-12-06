@@ -16,6 +16,10 @@ Protocol:
     Run 7 (long-context)  sys=SYS_A   user=USER_L   max=200
     Run 8 (long-prefix)   sys=SYS_A   user=USER_L   max=200   (cache hit on USER_L)
 
+Every system message starts with a session line unique to the repetition, so
+repetitions never share a cache entry; within one repetition the prompts above
+are sent as written.
+
 The protocol relies on cached_tokens reported by the engine's streaming
 ``usage.prompt_tokens_details.cached_tokens`` field when available (llama.cpp
 and mlx-lm expose it; vllm-mlx, omlx, LM Studio do not — for those a TTFT
@@ -30,11 +34,13 @@ Verdict for prefix_cache_reuse:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -62,17 +68,17 @@ from asiai.benchmark.quality_gates import (
     detect_bank_preload,
     detect_early_stop,
     detect_session_replay,
+    summarize_sampling,
     summarize_thermal,
 )
 from asiai.collectors.system import collect_run_metadata
+from asiai.engines.base import reasoning_delta
 
 logger = logging.getLogger("asiai.benchmark.agentic")
 
-# v4 (2026-06): self-describing runs — top-level machine_model, hw_chip,
-# os_version, ram_gb, cpu_cores, powermode, engine_version, bench_mode (via
-# collect_run_metadata) + a `footprint` summary (peak/warm engine RSS). v3
-# readers ignore the extra keys; no field was removed or renamed.
-SCHEMA_VERSION = "agentic-v5"
+# Changes with the protocol or the payload: points from different versions
+# measure different things and must not be aggregated.
+SCHEMA_VERSION = "agentic-v6"
 
 # Caveat on token counts: other tokenizers compress differently. Llama-3
 # averages ~4.0 chars/token on the same prose; the long-context phase
@@ -95,7 +101,7 @@ PHASES: tuple[AgenticPhase, ...] = (
     AgenticPhase("warm", SYS_A, USER_X, 400),
     AgenticPhase("prefix-test-1", SYS_A, USER_Y, 400),
     AgenticPhase("prefix-test-2", SYS_A, USER_X, 400),
-    # A never-seen user message (agentic-v5): SYS_A prefix hit, no full-prompt
+    # A never-seen user message: SYS_A prefix hit, no full-prompt
     # replay. With USER_Y a session-bank engine served this turn from its bank
     # and the phase measured session restore instead of prefix reuse.
     AgenticPhase("prefix-test-3", SYS_A, USER_Z, 400),
@@ -115,7 +121,8 @@ class AgenticRun:
     cached_tokens: int | None = None
     decode_tok_s: float | None = None
     gpu_watts: float | None = None
-    tok_s_per_watt: float | None = None
+    tok_s_per_gpu_watt: float | None = None  # decode rate over the GPU rail alone
+    tok_s_per_watt: float | None = None  # deprecated alias of tok_s_per_gpu_watt
     soc_watts: float | None = None  # decode-window package power (gpu+cpu+ane+dram+dcs)
     prefill_watts: float | None = None  # package power over the prefill window
     tok_s_per_soc_watt: float | None = None  # headline efficiency (≈ tokens/Joule)
@@ -127,6 +134,8 @@ class AgenticRun:
     finish_reason: str | None = None  # SSE finish_reason ('stop' | 'length' | None)
     repeat: int = 0  # 0-based protocol repetition index (for >=5-run variance)
     text: str = ""  # truncated user-facing content (for output-validity gates)
+    text_chars: int = 0  # content length before truncation
+    text_sha256_16: str = ""  # digest of the untruncated content (sampling gate)
     reasoning_chars: int = 0  # reasoning_content streamed (for the enable_thinking guard)
     sys_chars: int = 0
     user_chars: int = 0
@@ -248,9 +257,7 @@ def _do_single_run(
                     # Both contribute to TTFT (first token emitted server-side);
                     # only the user-facing content is kept for the output gate.
                     text_content = delta.get("content") or ""
-                    reasoning_chunk = (delta.get("reasoning_content") or "") + (
-                        delta.get("reasoning") or ""
-                    )
+                    reasoning_chunk = reasoning_delta(delta)
                     content = text_content + reasoning_chunk
                     if text_content:
                         content_parts.append(text_content)
@@ -283,7 +290,10 @@ def _do_single_run(
     run.wall_total_ms = int(t_end * 1000)
     run.ttft_ms = int(first_token_time * 1000) if first_token_time else None
     run.finish_reason = finish_reason
-    run.text = truncate_text("".join(content_parts))
+    full_text = "".join(content_parts)
+    run.text = truncate_text(full_text)
+    run.text_chars = len(full_text)
+    run.text_sha256_16 = hashlib.sha256(full_text.encode()).hexdigest()[:16] if full_text else ""
     run.reasoning_chars = reasoning_chars
 
     completion_tokens = (last_usage or {}).get("completion_tokens", completion_chunks)
@@ -338,7 +348,8 @@ def _do_single_run(
         if decode_energy_j and run.completion_tokens and run.completion_tokens > 1:
             run.energy_per_token_j = round(decode_energy_j / (run.completion_tokens - 1), 4)
         if run.gpu_watts and run.decode_tok_s:
-            run.tok_s_per_watt = round(run.decode_tok_s / run.gpu_watts, 3)
+            run.tok_s_per_gpu_watt = round(run.decode_tok_s / run.gpu_watts, 3)
+            run.tok_s_per_watt = run.tok_s_per_gpu_watt
         if run.soc_watts and run.decode_tok_s:
             run.tok_s_per_soc_watt = round(run.decode_tok_s / run.soc_watts, 3)
 
@@ -615,8 +626,16 @@ def _thinking_requested_off(extra_body: dict[str, Any] | None) -> bool:
     return ctk.get("enable_thinking") is False or extra_body.get("think") is False
 
 
+# Engines that stream reasoning inside ``content`` when the request carries no
+# tool: the split cannot be recovered client-side, so "no reasoning seen" proves
+# nothing for them.
+_INLINE_REASONING_WITHOUT_TOOLS = frozenset({"mlxserve"})
+
+
 def _summarize_thinking(
-    runs: list[AgenticRun], extra_body: dict[str, Any] | None
+    runs: list[AgenticRun],
+    extra_body: dict[str, Any] | None,
+    engine_name: str | None = None,
 ) -> dict[str, Any]:
     """Guard: is this run's reasoning regime known, and is it comparable?
 
@@ -641,6 +660,10 @@ def _summarize_thinking(
     absent          nothing asked, none streamed — comparable
     ==============  =========================================================
 
+    ``unseparated`` is a fifth case: the engine is known to stream reasoning
+    inside ``content`` for this kind of request, so an empty reasoning channel
+    is not evidence and the run is not comparable.
+
     ``unrequested`` is not comparable even though nothing malfunctioned: a run
     that spends its token budget reasoning is not measuring the same thing as a
     run that answers. Ranking one against the other compares an engine that
@@ -652,15 +675,47 @@ def _summarize_thinking(
         status = "off_ignored" if reasoning_detected else "off_honoured"
     else:
         status = "unrequested" if reasoning_detected else "absent"
+    unseparated = (
+        not reasoning_detected
+        and (engine_name or "").split("-")[0] in _INLINE_REASONING_WITHOUT_TOOLS
+        and not (extra_body or {}).get("tools")
+    )
+    if unseparated:
+        status = "unseparated"
     return {
         "requested_off": requested_off,
         "reasoning_detected": reasoning_detected,
         # Kept for schema compatibility; prefer ``comparable``, which is never
         # vacuous. See the table above for why the two differ on `unrequested`.
-        "honoured": (not requested_off) or (not reasoning_detected),
+        "honoured": not unseparated and ((not requested_off) or (not reasoning_detected)),
         "status": status,
-        "comparable": not reasoning_detected,
+        "comparable": not reasoning_detected and not unseparated,
     }
+
+
+def _summarize_sampling(
+    runs: list[AgenticRun], extra_body: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Sampling gate over runs sent the same prompt: within one repetition,
+    phases sharing a (system, user) pair."""
+    prompt_of = {p.name: (p.sys_msg, p.user_msg) for p in PHASES}
+    samples = [
+        ((r.repeat, prompt_of.get(r.phase, r.phase)), r.phase, r.text_chars, r.text_sha256_16)
+        for r in runs
+        if r.error is None
+    ]
+    out = summarize_sampling(samples, extra_body)
+    out["identical_groups"] = [
+        {"repeat": g["prompt"][0], "phases": g["runs"]} for g in out["identical_groups"]
+    ]
+    for g in out.get("differing_groups", []):
+        g["prompt"] = f"repeat {g['prompt'][0]}"
+    return out
+
+
+def _session_tag(nonce: str, repeat_idx: int) -> str:
+    """Line prepended to the system message: one distinct session per repetition."""
+    return f"[bench session {nonce}-{repeat_idx}]\n"
 
 
 def run_agentic_bench(
@@ -680,6 +735,7 @@ def run_agentic_bench(
     engine_version: str = "",
     on_repeat: Any = None,
     api_key: str | None = None,
+    session_nonce: str | None = None,
 ) -> dict[str, Any]:
     """Execute the 8-run agentic protocol against ``base_url``.
 
@@ -706,10 +762,13 @@ def run_agentic_bench(
         on_repeat: Optional callback ``on_repeat(repeat_idx)`` invoked at the
             START of each repetition AFTER the first (idx >= 1). The caller
             wires this to an engine restart when ``--agentic-auto-restart`` is
-            set, so the ``cold`` phase of every repetition is genuinely cold —
-            otherwise repeats 2..N start with the prefix cache already warmed
-            by the previous repetition, biasing the cold/prefix verdict. When
-            no restart is wired, ``cold_warm_repeats`` flags the contamination.
+            set, so every repetition also starts from a freshly loaded engine.
+            Without it the repetitions still share no prompt (see
+            ``session_nonce``), so none is served from another's cache.
+        session_nonce: Token mixed into every system message, with the
+            repetition index, so no repetition (or earlier campaign) can be
+            served from a cache entry left by another. Random when None; pin it
+            only to measure a cache surviving a restart on purpose.
 
     Returns the result dict with ``schema_version``, ``runs``, ``repeats``,
     ``phase_stats``, ``prefix_cache_reuse_verdict``, ``quality_gates``, and
@@ -723,7 +782,10 @@ def run_agentic_bench(
         selected = [p for p in selected if p.name in allowed]
 
     duplicates = [] if skip_quality_gates else check_duplicate_processes(engine_name)
-    other_engines = [] if skip_quality_gates else check_other_engines_resident(engine_name)
+    other_engines = (
+        [] if skip_quality_gates else check_other_engines_resident(engine_name, base_url=base_url)
+    )
+    nonce = session_nonce or uuid.uuid4().hex[:12]
 
     runs: list[AgenticRun] = []
     started = int(time.time())
@@ -738,24 +800,17 @@ def run_agentic_bench(
     if watcher is not None:
         watcher.__enter__()
     try:
-        cold_warm_repeats = False
         for repeat_idx in range(max(1, repeats)):
-            if repeat_idx >= 1:
-                if on_repeat is not None:
-                    # Caller restarts the engine here (auto-restart): keeps the
-                    # cold phase genuinely cold across repetitions.
-                    on_repeat(repeat_idx)
-                else:
-                    # No restart wired — repeats 2..N start warm. Flag it so
-                    # downstream consumers don't read the later cold runs as cold.
-                    cold_warm_repeats = True
+            if repeat_idx >= 1 and on_repeat is not None:
+                # Caller restarts the engine here (auto-restart).
+                on_repeat(repeat_idx)
             for phase in selected:
                 logger.info("[%s] starting (repeat %d/%d)", phase.name, repeat_idx + 1, repeats)
                 run = _do_single_run(
                     base_url=base_url,
                     model=model,
                     phase_name=phase.name,
-                    sys_msg=phase.sys_msg,
+                    sys_msg=_session_tag(nonce, repeat_idx) + phase.sys_msg,
                     user_msg=phase.user_msg,
                     max_tokens=phase.max_tokens,
                     timeout=timeout,
@@ -786,7 +841,8 @@ def run_agentic_bench(
         "other_engines_resident": other_engines,
         "thermal": summarize_thermal(runs),
         "output_validity": _summarize_output(runs),
-        "thinking": _summarize_thinking(runs, extra_body),
+        "thinking": _summarize_thinking(runs, extra_body, engine_name),
+        "sampling": _summarize_sampling(runs, extra_body),
     }
     if watcher is not None:
         mw = watcher.result
@@ -814,10 +870,7 @@ def run_agentic_bench(
         "quality_gates": quality_gates,
         "extra_body": extra_body or {},
         "repeats": max(1, repeats),
-        # True when repeats>1 ran without an inter-repeat restart: the cold
-        # phase of repeats 2..N was warmed by the previous repetition, so the
-        # prefix-cache verdict rests on repeat 0's cold run only.
-        "cold_warm_repeats": cold_warm_repeats,
+        "session_nonce": nonce,
         "phase_stats": _phase_stats(runs),
         "footprint": _summarize_footprint(runs),
         "context_depth": _summarize_context_depth(runs),

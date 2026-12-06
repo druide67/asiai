@@ -18,6 +18,15 @@ class ModelInfo:
     context_length: int = 0
 
 
+def reasoning_delta(delta: dict) -> str:
+    """Reasoning text carried by one streamed delta (or one message).
+
+    Engines name the field ``reasoning_content`` or ``reasoning``; some send
+    both with the same text. Take one, never the sum, or it counts twice.
+    """
+    return delta.get("reasoning_content") or delta.get("reasoning") or ""
+
+
 @dataclass
 class GenerateResult:
     """Result of a text generation request with timing metrics."""
@@ -36,6 +45,7 @@ class GenerateResult:
     prompt_eval_duration_ms: float = 0.0
     generation_duration_ms: float = 0.0
     prompt_tokens: int = 0
+    cached_tokens: int | None = None  # prompt tokens served from cache; None = not reported
     prefill_tok_s: float = 0.0  # prompt_tokens / time-to-first-token
     tokens_source: str = ""  # 'usage' (server-exact) | 'chunks' (streamed count)
     model: str = ""

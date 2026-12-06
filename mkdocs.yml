@@ -66,6 +66,8 @@ nav:
       - vMLX: engines/vmlx.md
       - Rapid-MLX: engines/rapidmlx.md
       - MTPLX: engines/mtplx.md
+      - mlx-serve: engines/mlxserve.md
+      - Splash: engines/splash.md
       - Exo: engines/exo.md
   - Ollama vs LM Studio: ollama-vs-lmstudio.md
   - How to Benchmark LLMs on Mac: benchmark-llm-mac.md

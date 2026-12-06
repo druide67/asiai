@@ -48,7 +48,7 @@ Doctor
 ## チェック項目
 
 - **System**: Apple Silicon検出、RAM、メモリプレッシャー、サーマル状態
-- **Engine**: 7つの対応エンジンの到達性とバージョン；Ollamaランタイムパラメータ（host、num_parallel、max_loaded_models、keep_alive、flash_attention）
+- **Engine**: 9つのエンジン（Ollama、LM Studio、mlx-lm、llama.cpp、vllm-mlx、oMLX、Exo、mlx-serve、Splash）の到達性とバージョン；Ollamaランタイムパラメータ（host、num_parallel、max_loaded_models、keep_alive、flash_attention）
 - **Database**: SQLiteスキーマバージョン、サイズ、最終エントリのタイムスタンプ
 - **Daemon**: monitorおよびwebサービスのLaunchAgentステータス
 - **Alerting**: Webhook URL設定と接続性

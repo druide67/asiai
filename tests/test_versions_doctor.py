@@ -64,3 +64,15 @@ def test_check_versions_included_in_run_checks():
     version_checks = [c for c in checks if c.name == "Versions"]
     assert len(version_checks) == 1
     assert version_checks[0].category == "engine"
+
+
+def test_check_versions_warns_on_an_unverified_process():
+    from asiai.versions.compare import RUNNING_UNVERIFIED_NOTE
+
+    unverified = _report("llamacpp", VersionStatus.UNKNOWN)
+    unverified.notes = RUNNING_UNVERIFIED_NOTE
+    reports = [_report("ollama", VersionStatus.UP_TO_DATE), unverified]
+    with mock.patch("asiai.versions.cli.collect_reports", return_value=reports):
+        result = doctor._check_versions()
+    assert result.status == "warn"
+    assert "1 unverified process(es): llamacpp" in result.message

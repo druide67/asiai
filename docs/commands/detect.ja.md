@@ -47,7 +47,8 @@ asiai は最速から最も徹底的な3つの検出レイヤーのカスケー�
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm または llama.cpp |
-| 8000-8009 | oMLX または vllm-mlx |
+| 8000-8009 | oMLX、vllm-mlx または Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### レイヤー3：プロセス検出（フォールバック）

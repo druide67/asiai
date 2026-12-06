@@ -79,11 +79,13 @@ Das Delta von 24ms entspricht dem HTTP-Overhead auf localhost. Dieser Overhead i
 
 Durchschnittliche GPU-Leistung während der Ausführung, gemessen über Apples IOReport Energy Model Framework (kein sudo erforderlich). Eine Messung pro Engine — kein sitzungsweiter Durchschnitt.
 
-### tok/s/W — Energieeffizienz
+### tok/s/W — Effizienz nur auf der GPU-Schiene
 
 ```
 tok_per_sec_per_watt = tok_per_sec / power_watts
 ```
+
+`power_watts` ist nur die GPU-Schiene, nicht die Leistung der Maschine: Die Leistung von CPU, Speicher und Speicher-Controller bleibt außen vor. Dieser Wert überschätzt daher die Effizienz und taugt nicht zum Ranking von Engines. Die maßgebliche Effizienzangabe ist die Energie pro Token auf SoC-Leistung.
 
 ### Varianz — Gepoolte Stddev
 

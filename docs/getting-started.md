@@ -64,7 +64,7 @@ Benchmark: qwen3.5
 | **tok/s** | Generation speed (tokens/sec), excluding prompt processing |
 | **TTFT** | Time to first token — prompt processing latency |
 | **Power** | GPU-rail watts and SoC package watts (IOReport energy counters, no sudo); J/token when tokens are counted by the engine |
-| **tok/s/W** | Energy efficiency — tokens per second per watt |
+| **tok/s/W** | Tokens per second per watt of the GPU rail only (legacy); the efficiency headline is J/token on SoC power |
 | **Stability** | Run-to-run variance: stable (<5%), variable (<10%), unstable (>10%) |
 | **VRAM** | Memory footprint — native (Ollama, LM Studio) or estimated via `ri_phys_footprint` (all engines) |
 | **Thermal** | CPU throttling state and speed limit percentage |

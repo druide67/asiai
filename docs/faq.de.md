@@ -4,7 +4,7 @@ description: "Häufige Fragen zu asiai: unterstützte Engines, Apple-Silicon-Anf
 type: faq
 faq:
   - q: "Was ist asiai?"
-    a: "asiai ist ein Open-Source-CLI-Tool, das LLM-Inferenz-Engines auf Apple-Silicon-Macs benchmarkt und überwacht. Es unterstützt 7 Engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo) und misst tok/s, TTFT, Stromverbrauch und VRAM-Nutzung."
+    a: "asiai ist ein Open-Source-CLI-Tool, das LLM-Inferenz-Engines auf Apple-Silicon-Macs benchmarkt und überwacht. Es unterstützt 12 Engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo) und misst tok/s, TTFT, Stromverbrauch und VRAM-Nutzung."
   - q: "Welche ist die schnellste LLM-Engine auf Apple Silicon?"
     a: "In Benchmarks auf M4 Pro 64 GB mit Qwen3-Coder-30B erreicht LM Studio (MLX-Backend) 102 tok/s gegenüber 70 tok/s von Ollama — 46% schneller bei der Token-Generierung. Allerdings hat Ollama eine niedrigere Time-to-First-Token-Latenz."
   - q: "Funktioniert asiai auf Intel-Macs?"
@@ -35,7 +35,7 @@ faq:
 
 **Was ist asiai?**
 
-asiai ist ein Open-Source-CLI-Tool, das LLM-Inferenz-Engines auf Apple-Silicon-Macs benchmarkt und überwacht. Es unterstützt 7 Engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo) und misst tok/s, TTFT, Stromverbrauch und VRAM-Nutzung mit null Abhängigkeiten.
+asiai ist ein Open-Source-CLI-Tool, das LLM-Inferenz-Engines auf Apple-Silicon-Macs benchmarkt und überwacht. Es unterstützt 12 Engines (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo) und misst tok/s, TTFT, Stromverbrauch und VRAM-Nutzung mit null Abhängigkeiten.
 
 **Funktioniert asiai auf Intel-Macs oder Linux?**
 

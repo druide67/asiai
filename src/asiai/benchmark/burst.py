@@ -60,6 +60,7 @@ from asiai.benchmark.quality_gates import (
     check_duplicate_processes,
 )
 from asiai.collectors.system import collect_run_metadata, collect_thermal
+from asiai.engines.base import reasoning_delta
 
 logger = logging.getLogger("asiai.benchmark.burst")
 
@@ -115,7 +116,8 @@ class BurstSizeResult:
     memory_pressure_swapouts_delta: int
     duplicate_processes: list[dict[str, str]] = field(default_factory=list)
     gpu_watts: float | None = None
-    tok_s_per_watt: float | None = None
+    tok_s_per_gpu_watt: float | None = None  # token rate over the GPU rail alone
+    tok_s_per_watt: float | None = None  # deprecated alias of tok_s_per_gpu_watt
     soc_watts: float | None = None  # package power over the burst (gpu+cpu+ane+dram+dcs)
     tok_s_per_soc_watt: float | None = None  # headline efficiency (≈ tokens/Joule)
     energy_per_token_j: float | None = None  # SoC energy per token over the burst
@@ -314,11 +316,7 @@ def _do_one_call_streaming(
                 # thinking mode; both count toward first-token-emitted, but only
                 # user-facing content is kept for the arithmetic gate.
                 text_content = delta.get("content") or ""
-                content = (
-                    text_content
-                    + (delta.get("reasoning_content") or "")
-                    + (delta.get("reasoning") or "")
-                )
+                content = text_content + reasoning_delta(delta)
                 if text_content:
                     content_parts.append(text_content)
                 if content and first_token_time is None:
@@ -460,6 +458,7 @@ def _aggregate_size(
         memory_pressure_swapouts_delta=swapouts_delta,
         duplicate_processes=duplicates,
         gpu_watts=gpu_watts,
+        tok_s_per_gpu_watt=tok_s_per_watt,
         tok_s_per_watt=tok_s_per_watt,
         soc_watts=soc_watts,
         tok_s_per_soc_watt=tok_s_per_soc_watt,
@@ -714,6 +713,7 @@ def _aggregate_passes(passes: list[dict[str, Any]]) -> dict[str, Any]:
         "duplicate_processes": duplicate_processes,
         "gpu_watts": _agg_optional("gpu_watts"),
         "soc_watts": _agg_optional("soc_watts"),
+        "tok_s_per_gpu_watt": _agg_optional("tok_s_per_watt"),
         "tok_s_per_watt": _agg_optional("tok_s_per_watt"),
         "tok_s_per_soc_watt": _agg_optional("tok_s_per_soc_watt"),
         "energy_per_token_j": _agg_optional("energy_per_token_j"),

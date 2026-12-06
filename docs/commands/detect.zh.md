@@ -47,7 +47,8 @@ asiai 使用三层检测级联，从最快到最彻底：
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm 或 llama.cpp |
-| 8000-8009 | oMLX 或 vllm-mlx |
+| 8000-8009 | oMLX、vllm-mlx 或 Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### 第 3 层：进程检测（兜底）

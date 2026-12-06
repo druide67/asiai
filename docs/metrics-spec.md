@@ -99,6 +99,10 @@ tok_per_sec_per_watt = tok_per_sec / power_watts
 Uses the corrected tok/s (M1) and the GPU-rail power (M6). Superseded by M10 as the
 efficiency headline; still computed, still labelled `(GPU)`.
 
+Agentic and burst exports carry the same GPU-rail figure as `tok_s_per_gpu_watt`.
+Their older name `tok_s_per_watt` is a deprecated alias with the same value, kept
+so existing readers keep working; read `tok_s_per_gpu_watt`.
+
 ### M8. `std_dev_tok_s` — Variance (Pooled)
 
 **Definition**: Pooled intra-prompt standard deviation — captures run-to-run noise

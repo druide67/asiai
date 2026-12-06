@@ -152,7 +152,7 @@ class TestPersistPerType:
 
     def test_agentic(self):
         payload = {
-            "schema_version": "agentic-v5",
+            "schema_version": "agentic-v6",
             "engine": "llamacpp",
             "model": "qwen3.5:4b",
             "base_url": "http://127.0.0.1:8090",

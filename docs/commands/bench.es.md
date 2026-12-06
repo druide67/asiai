@@ -149,10 +149,12 @@ La tarjeta es una imagen de 1200x630 con tema oscuro que incluye:
 - Banner de especificaciones: cuantización, RAM, núcleos GPU, tamaño de contexto
 - Gráfico de barras estilo terminal de tok/s por motor
 - Resaltado del ganador con delta (ej. "2.4x")
-- Chips de métricas: tok/s, TTFT, estabilidad, VRAM, potencia (W + tok/s/W), versión del motor
+- Chips de métricas por motor: TTFT, p90 tok/s, VRAM, potencia (vatios con el raíl indicado, `SoC` o `GPU`, y J/tok sobre la potencia del SoC), estabilidad
 - Marca asiai
 
 El SVG se guarda en `~/.local/share/asiai/cards/`. Con `--share`, también se descarga un PNG desde la API.
+
+La herramienta MCP `run_benchmark` con `card: true` dibuja una tarjeta distinta. Su chip de potencia da tok/s/W sobre el raíl indicado, y el chip de eficiencia solo se resalta para el mejor motor cuando ambos se midieron sobre la potencia del SoC.
 
 ## Compartir con la comunidad
 

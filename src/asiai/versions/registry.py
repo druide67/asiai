@@ -61,6 +61,18 @@ _INTERNAL_SPECS: dict[str, EngineVersionSpec] = {
         pip_package="mlx-vlm",
         github_repo="Blaizzy/mlx-vlm",
     ),
+    "mlxserve": EngineVersionSpec(
+        "mlxserve",
+        display="mlx-serve",
+        brew_formula="mlx-serve",
+        github_repo="ddalcu/mlx-serve",
+    ),
+    "splash": EngineVersionSpec(
+        "splash",
+        display="Splash",
+        brew_formula="splash",
+        github_repo="incoai/splash",
+    ),
     "llamacpp": EngineVersionSpec(
         "llamacpp",
         display="llama.cpp",

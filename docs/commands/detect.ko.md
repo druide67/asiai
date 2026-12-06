@@ -47,7 +47,8 @@ asiai는 가장 빠른 것에서 가장 철저한 것까지 3개 감지 레이�
 | 11434 | Ollama |
 | 1234 | LM Studio |
 | 8080 | mlx-lm 또는 llama.cpp |
-| 8000-8009 | oMLX 또는 vllm-mlx |
+| 8000-8009 | oMLX, vllm-mlx 또는 Splash |
+| 11234 | mlx-serve |
 | 52415 | Exo |
 
 ### 레이어 3: 프로세스 감지 (폴백)

@@ -941,3 +941,134 @@ class TestModelTitleTruncation:
         # the raw 120-char run must not survive into the SVG
         assert "m" * (_MODEL_TITLE_MAX_CHARS + 1) not in svg
         assert "…" in svg
+
+
+# --- power chip: rail named, winner judged on SoC power only -------------------
+
+_WINNER_STROKE = 'fill="#2d3748" stroke="#06b6d4" stroke-width="1"'
+
+
+def _two_engine_card(power_data: dict) -> str:
+    # No VRAM and equal TTFT keep every other chip out of the highlight.
+    report = _make_report(
+        engines={
+            "lmstudio": _make_engine(tok_s=72.6, ttft_ms=0, vram_bytes=0),
+            "ollama": _make_engine(tok_s=30.4, ttft_ms=0, vram_bytes=0),
+        },
+        winner={"name": "lmstudio", "tok_s_delta": "2.4x faster"},
+    )
+    return generate_card_svg(report, power_data=power_data)
+
+
+def test_gpu_rail_efficiency_names_the_rail_and_no_power_winner():
+    svg = _two_engine_card(
+        {"lmstudio": {"avg_watts": 42, "avg_eff": 1.7}, "ollama": {"avg_watts": 20, "avg_eff": 1.5}}
+    )
+    assert "42W GPU" in svg and "20W GPU" in svg
+    assert "W SoC" not in svg
+    assert _WINNER_STROKE not in svg
+
+
+def test_soc_efficiency_names_the_rail_and_designates_the_winner():
+    svg = _two_engine_card(
+        {
+            "lmstudio": {"avg_watts": 42, "avg_eff": 1.7, "avg_soc_watts": 90, "avg_soc_eff": 0.8},
+            "ollama": {"avg_watts": 20, "avg_eff": 1.5, "avg_soc_watts": 30, "avg_soc_eff": 1.0},
+        }
+    )
+    assert "90W SoC" in svg and "30W SoC" in svg and "W GPU" not in svg
+    # ollama wins on SoC power although lmstudio leads on the GPU rail.
+    assert svg.count(_WINNER_STROKE) == 1
+    winner_chip = svg.index(_WINNER_STROKE)
+    assert svg.index("90W SoC") < winner_chip < svg.index("30W SoC")
+
+
+def test_soc_power_on_one_engine_only_designates_no_winner():
+    svg = _two_engine_card(
+        {
+            "lmstudio": {"avg_watts": 42, "avg_eff": 1.7, "avg_soc_watts": 90, "avg_soc_eff": 0.8},
+            "ollama": {"avg_watts": 20, "avg_eff": 1.5},
+        }
+    )
+    assert "90W SoC" in svg and "20W GPU" in svg
+    assert _WINNER_STROKE not in svg
+
+
+def _power_run(engine: str, idx: int, **over) -> dict:
+    run = {
+        "ts": 1000 + idx,
+        "engine": engine,
+        "model": "m",
+        "prompt_type": "code",
+        "tok_per_sec": 50.0 if engine == "ollama" else 70.0,
+        "ttft_ms": 0.0,
+        "tokens_generated": 100,
+        "tokens_source": "usage",
+        "total_duration_ms": 2000.0,
+        "run_index": idx,
+        "power_watts": 20.0,
+        "tok_per_sec_per_watt": 2.0,
+        "soc_watts": 50.0,
+        "tok_s_per_soc_watt": 0.8 if engine == "ollama" else 1.4,
+        "energy_per_token_j": 0.8,
+        "run_energy_joules": 80.0,
+        "interval_s": 2.0,
+        "energy_rails": ["ane", "cpu", "dcs", "dram", "gpu"],
+        "thermal_speed_limit": 100,
+    }
+    run.update(over)
+    return run
+
+
+def _card_from_runs(runs: list[dict]) -> tuple[dict, str]:
+    from asiai.benchmark.card import extract_card_metadata
+    from asiai.benchmark.reporter import aggregate_results
+
+    report = aggregate_results(runs)
+    _, power, _ = extract_card_metadata(runs, report)
+    return power, generate_card_svg(report, power_data=power)
+
+
+def test_card_metadata_keeps_gpu_and_soc_efficiency_apart():
+    runs = [
+        _power_run("ollama", 0),
+        _power_run("lmstudio", 0, soc_watts=0, tok_s_per_soc_watt=0, power_watts=10.0),
+    ]
+    power, _ = _card_from_runs(runs)
+    assert power["ollama"] == {
+        "avg_watts": 20.0,
+        "avg_eff": 2.0,
+        "avg_soc_watts": 50.0,
+        "avg_soc_eff": 0.8,
+    }
+    assert power["lmstudio"] == {"avg_watts": 10.0, "avg_eff": 2.0}
+
+
+def test_card_names_an_efficiency_winner_when_energy_is_accepted():
+    runs = [_power_run(e, i) for e in ("ollama", "lmstudio") for i in (0, 1)]
+    power, svg = _card_from_runs(runs)
+    assert power["lmstudio"]["avg_soc_eff"] == 1.4
+    assert "1.4 tok/s/W" in svg and "0.8 tok/s/W" in svg
+    assert _WINNER_STROKE in svg
+
+
+def test_card_shows_no_efficiency_and_no_winner_after_a_provenance_refusal():
+    no_gpu_rail = ["cpu", "dcs", "dram"]
+    runs = [
+        _power_run(e, i, energy_rails=no_gpu_rail if i else ["ane", "cpu", "dcs", "dram", "gpu"])
+        for e in ("ollama", "lmstudio")
+        for i in (0, 1)
+    ]
+    power, svg = _card_from_runs(runs)
+    assert all(p["avg_eff"] == 0 and p["avg_soc_eff"] == 0 for p in power.values())
+    assert "tok/s/W" not in svg
+    assert _WINNER_STROKE not in svg
+
+
+def test_card_names_no_winner_when_one_engine_was_refused():
+    runs = [_power_run("ollama", i) for i in (0, 1)]
+    runs += [_power_run("lmstudio", 0), _power_run("lmstudio", 1, energy_rails=["cpu"])]
+    power, svg = _card_from_runs(runs)
+    assert power["ollama"]["avg_soc_eff"] == 0.8 and power["lmstudio"]["avg_soc_eff"] == 0
+    assert "1.4 tok/s/W" not in svg
+    assert _WINNER_STROKE not in svg

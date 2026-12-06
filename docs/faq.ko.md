@@ -4,7 +4,7 @@ description: "asiai에 대한 자주 묻는 질문: 지원 엔진, Apple Silicon
 type: faq
 faq:
   - q: "asiai란 무엇입니까?"
-    a: "asiai는 Apple Silicon Mac에서 LLM 추론 엔진을 벤치마크하고 모니터링하는 오픈소스 CLI 도구입니다. 7개 엔진(Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo)을 지원하며 tok/s, TTFT, 전력 소비, VRAM 사용량을 측정합니다."
+    a: "asiai는 Apple Silicon Mac에서 LLM 추론 엔진을 벤치마크하고 모니터링하는 오픈소스 CLI 도구입니다. 12개 엔진(Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo)을 지원하며 tok/s, TTFT, 전력 소비, VRAM 사용량을 측정합니다."
   - q: "Apple Silicon에서 가장 빠른 LLM 엔진은?"
     a: "M4 Pro 64GB에서 Qwen3-Coder-30B를 사용한 벤치마크에서 LM Studio(MLX 백엔드)가 102 tok/s를 달성하여 Ollama의 70 tok/s 대비 46% 빠릅니다. 다만 Ollama가 첫 번째 토큰까지의 지연 시간은 더 낮습니다."
   - q: "asiai는 Intel Mac에서 작동합니까?"
@@ -35,7 +35,7 @@ faq:
 
 **asiai란 무엇입니까?**
 
-asiai는 Apple Silicon Mac에서 LLM 추론 엔진을 벤치마크하고 모니터링하는 오픈소스 CLI 도구입니다. 7개 엔진(Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo)을 지원하며 tok/s, TTFT, 전력 소비, VRAM 사용량을 의존성 없이 측정합니다.
+asiai는 Apple Silicon Mac에서 LLM 추론 엔진을 벤치마크하고 모니터링하는 오픈소스 CLI 도구입니다. 12개 엔진(Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, vMLX, Rapid-MLX, MTPLX, mlx-serve, Splash, Exo)을 지원하며 tok/s, TTFT, 전력 소비, VRAM 사용량을 의존성 없이 측정합니다.
 
 **asiai는 Intel Mac이나 Linux에서 작동합니까?**
 

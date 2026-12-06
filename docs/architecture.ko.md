@@ -14,7 +14,7 @@ asiai의 데이터 흐름 — 하드웨어 센서에서 터미널, 브라우저,
 
 | 레이어 | 파일 | 역할 |
 |-------|-------|------|
-| **엔진** | `src/asiai/engines/` | ABC `InferenceEngine` + 7개 어댑터 (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo). OpenAI 호환 엔진을 위한 `OpenAICompatEngine` 기본 클래스. |
+| **엔진** | `src/asiai/engines/` | ABC `InferenceEngine` + 지원 엔진마다 어댑터 1개. OpenAI 호환 엔진을 위한 `OpenAICompatEngine` 기본 클래스. |
 | **수집기** | `src/asiai/collectors/` | 시스템 메트릭: `gpu.py` (ioreg), `system.py` (CPU, 메모리, 서멀), `processes.py` (lsof를 통한 추론 활동). |
 | **벤치마크** | `src/asiai/benchmark/` | `runner.py` (워밍업 + N회 실행, 중앙값, 표준편차, CI95), `prompts.py` (테스트 프롬프트), `card.py` (SVG 카드 생성). |
 | **스토리지** | `src/asiai/storage/` | `db.py` (SQLite WAL, 모든 CRUD), `schema.py` (테이블 + 마이그레이션). |
@@ -65,6 +65,6 @@ AI agent → stdio/SSE/HTTP → FastMCP → tool call
 
 1. **코어 의존성 제로** — CLI, 수집기, 엔진, 스토리지는 Python 표준 라이브러리만 사용합니다. 선택적 extras (`[web]`, `[tui]`, `[mcp]`)는 필요할 때만 의존성을 추가합니다.
 2. **공유 데이터 레이어** — 동일한 SQLite 데이터베이스가 CLI, Web, MCP, Prometheus에 사용됩니다. 별도의 데이터 저장소가 없습니다.
-3. **어댑터 패턴** — 7개 엔진 모두 `InferenceEngine` ABC를 구현합니다. 새 엔진 추가 = 파일 1개 + `detect.py`에 등록.
+3. **어댑터 패턴** — 모든 엔진 어댑터가 `InferenceEngine` ABC를 구현합니다. 새 엔진 추가 = 파일 1개 + `detect.py`에 등록.
 4. **지연 임포트** — 각 CLI 명령어는 의존성을 로컬에서 임포트하여 시작 시간을 빠르게 유지합니다.
 5. **macOS 네이티브** — GPU용 `ioreg`, 데몬용 `launchd`, 추론 활동용 `lsof`. Linux 추상화 없음.

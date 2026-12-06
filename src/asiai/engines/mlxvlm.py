@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.openai_compat import OpenAICompatEngine
 
 logger = logging.getLogger("asiai.engines.mlxvlm")
@@ -24,7 +25,11 @@ class MlxVlmEngine(OpenAICompatEngine):
 
     def version(self) -> str:
         """Return the mlx-vlm version from package metadata, or ``""`` (the server
-        has no ``--version`` and often runs in another virtualenv)."""
+        has no ``--version`` and often runs in another virtualenv). The serving
+        process's own virtualenv is read first."""
+        running = running_engine_version(self.base_url, ("mlx-vlm",), ("mlx_vlm",))
+        if running:
+            return running
         try:
             from importlib.metadata import PackageNotFoundError, version
 

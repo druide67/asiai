@@ -337,6 +337,17 @@ def render_versions(reports: list, check_upstream: bool = False) -> None:
         for label, url in links:
             print(f"  {dim(f'{label}: {url}')}")
 
+    noted = [
+        (r.display or r.engine_name, note)
+        for r in visible
+        for note in (n.strip() for n in (r.notes or "").split(";"))
+        if note and note != "no_upstream"
+    ]
+    if noted:
+        print()
+        for label, note in noted:
+            print(f"  {yellow(f'{label}: {note}')}")
+
     print()
     if not check_upstream:
         print(
@@ -707,7 +718,7 @@ def _ag_label(row: dict) -> str:
 
 
 def _ag_block_title(rows: list[dict]) -> str:
-    """``M5 · Q4_K_S · Apple M5 Max · powermode 2`` from a block's rows."""
+    """``M5 · Q4_K_S · Apple M5 Max · powermode 2 · agentic-v6`` from a block's rows."""
     r = rows[0]
     parts = [r["machine"]]
     quants = sorted({x["quant"] for x in rows if x.get("quant")})
@@ -718,7 +729,15 @@ def _ag_block_title(rows: list[dict]) -> str:
     pms = sorted({x["powermode"] for x in rows if x.get("powermode") is not None})
     if pms:
         parts.append("powermode " + "/".join(str(p) for p in pms))
+    if r.get("schema"):
+        parts.append(r["schema"])
     return " · ".join(parts)
+
+
+def agentic_block_key(row: dict) -> tuple[str, int, str]:
+    """Rows are ranked against each other only within one such key."""
+    powermode = row["powermode"] if row.get("powermode") is not None else -1
+    return (row["machine"], powermode, row.get("schema") or "")
 
 
 def _render_agentic_tiered(rows: list[dict], gate) -> None:  # noqa: ANN001 — gate fn
@@ -739,12 +758,11 @@ def _render_agentic_tiered(rows: list[dict], gate) -> None:  # noqa: ANN001 — 
         )
     )
 
-    # Block by (machine, powermode): a throttled (powermode 0) run must never
-    # be tiered against a High Power (2) one. Legacy v3 runs (powermode not
-    # recorded → None) fall into one block — the recording fix is exactly what
-    # lets v4 runs separate cleanly.
-    def _block_key(r: dict) -> tuple[str, int]:
-        return (r["machine"], r["powermode"] if r.get("powermode") is not None else -1)
+    # Block by (machine, powermode, schema): a throttled (powermode 0) run is
+    # never tiered against a High Power (2) one, nor a run against one of
+    # another schema. Runs that recorded neither fall into one block.
+    def _block_key(r: dict) -> tuple[str, int, str]:
+        return agentic_block_key(r)
 
     for key in sorted({_block_key(r) for r in rows}):
         blk = [r for r in rows if _block_key(r) == key]
@@ -846,6 +864,7 @@ _AG_GRID_COLS = [
     ("ram_peak_mb", "RAMpk", 7, "gb"),
     ("valid", "val%", 5, "0"),
     ("reuse", "reuse", 6, "raw"),
+    ("schema", "schema", 10, "s"),
 ]
 
 
@@ -865,8 +884,8 @@ def _ag_grid_cell(row: dict, key: str, kind: str) -> str:
 
 
 def _render_agentic_grid(rows: list[dict]) -> None:
-    """The full archive grid — every column, sorted by machine then decode."""
-    rows = sorted(rows, key=lambda r: (r["machine"], -(r.get("dec") or 0)))
+    """The full archive grid — every column, sorted by machine, schema, decode."""
+    rows = sorted(rows, key=lambda r: (r["machine"], r.get("schema") or "", -(r.get("dec") or 0)))
     print()
     print(bold("Agentic bench — full grid (archive)"))
     header = "  " + " ".join(f"{h:>{w}}" if k != "model_id" else h for _, h, w, k in _AG_GRID_COLS)

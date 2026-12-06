@@ -43,6 +43,84 @@ from asiai.collectors.system import (
 _REPLAY_BY_DESIGN = frozenset({"warm", "prefix-test-2", "long-prefix"})
 
 
+SAMPLING_MIN_CHARS = 200
+
+
+def _sampling_param(body: dict[str, Any], name: str) -> Any:
+    """A sampling parameter from the request body: top level, else Ollama's
+    ``options`` object."""
+    if body.get(name) is not None:
+        return body[name]
+    options = body.get("options")
+    return options.get(name) if isinstance(options, dict) else None
+
+
+def summarize_sampling(
+    samples: list[tuple[Any, str, int, str]], extra_body: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Did the engine honour the requested temperature?
+
+    ``samples`` are ``(prompt_key, label, text_chars, digest)``; runs sharing a
+    ``prompt_key`` were sent the exact same prompt. The bench sends temperature
+    0 unless ``extra_body`` overrides it, at top level or under ``options``
+    (Ollama). status: ``not_applied`` (positive
+    temperature, identical long outputs), ``applied``, ``unknown`` (positive
+    temperature, no two long outputs share a prompt: nothing was judged),
+    ``seeded``, and ``greedy`` (temperature 0; ``deterministic`` says whether
+    outputs of any length matched, ``None`` when no pair was compared).
+    """
+    body = extra_body or {}
+    try:
+        temperature = float(_sampling_param(body, "temperature") or 0.0)
+    except (TypeError, ValueError):
+        temperature = 0.0
+    groups: dict[Any, dict[str, list[str]]] = {}
+    long_groups: dict[Any, dict[str, list[str]]] = {}
+    for key, label, chars, digest in samples:
+        if not digest:
+            continue
+        groups.setdefault(key, {}).setdefault(digest, []).append(label)
+        if chars >= SAMPLING_MIN_CHARS:
+            long_groups.setdefault(key, {}).setdefault(digest, []).append(label)
+
+    def paired(source: dict[Any, dict[str, list[str]]]) -> dict[Any, dict[str, list[str]]]:
+        return {k: v for k, v in source.items() if sum(len(x) for x in v.values()) >= 2}
+
+    out: dict[str, Any] = {"temperature": temperature, "identical_groups": [], "detected": False}
+    if temperature <= 0:
+        compared = paired(groups)
+        differing = [
+            {
+                "prompt": key,
+                "runs": sorted(label for labels in by_digest.values() for label in labels),
+                "distinct_outputs": len(by_digest),
+            }
+            for key, by_digest in compared.items()
+            if len(by_digest) > 1
+        ]
+        return {
+            **out,
+            "status": "greedy",
+            "compared_groups": len(compared),
+            "deterministic": (not differing) if compared else None,
+            "differing_groups": differing,
+        }
+    compared = paired(long_groups)
+    out["compared_groups"] = len(compared)
+    if _sampling_param(body, "seed") is not None:
+        return {**out, "status": "seeded"}
+    identical = [
+        {"prompt": key, "runs": labels}
+        for key, by_digest in compared.items()
+        for labels in by_digest.values()
+        if len(labels) > 1
+    ]
+    out["identical_groups"] = identical
+    out["detected"] = bool(identical)
+    status = "not_applied" if identical else ("applied" if compared else "unknown")
+    return {**out, "status": status}
+
+
 def detect_session_replay(runs: list, slack_tokens: int = 2) -> dict:
     """Flag runs served as an exact session replay (``cached_tokens >=
     prompt_tokens - slack``): a real turn appends a new user message.
@@ -198,6 +276,10 @@ _ENGINE_PROCESS_PATTERNS: dict[str, str | tuple[str, ...]] = {
     "rapidmlx": "rapid-mlx",
     # MTPLX runs as "python -m mtplx.server.openai …" — match the module path.
     "mtplx": "mtplx.server",
+    # Trailing space: the binary name, never a directory that merely contains it.
+    "mlxserve": "mlx-serve ",
+    # The Homebrew wrapper execs its bundled Python on launcher.py: match both forms.
+    "splash": ("splash serve", "splash/libexec/install/launcher.py serve"),
 }
 
 
@@ -307,7 +389,9 @@ def check_duplicate_processes(engine_name: str) -> list[dict[str, str]]:
     return independent if len(independent) > 1 else []
 
 
-def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
+def check_other_engines_resident(
+    target_engine: str, base_url: str | None = None
+) -> list[dict[str, str]]:
     """Return inference engines OTHER than the target that have a live process.
 
     SOLO discipline: only the engine under test should be resident. A second
@@ -317,6 +401,9 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
     never raises. The target engine and its aliases (e.g. llamacpp / llamacpp-aux
     share one ``_engine_match_key``) are excluded; PIDs are de-duplicated so a
     pattern shared by two registry entries is reported once.
+
+    With ``base_url``, the process listening on the measured port is the engine
+    under test whatever name it was given, and is never reported.
     """
     target_key = _engine_match_key(target_engine)
     try:
@@ -340,6 +427,12 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
         for e in (_engine_process_entry(ln, pattern) for ln in lines)
         if e
     }
+    from asiai.engines.detect import extract_port
+
+    port = extract_port(base_url) if base_url else None
+    listener = _system._pid_listening_on_port(port) if port else None
+    if listener:
+        target_pids.add(str(listener))
 
     found: list[dict[str, str]] = []
     seen_pids: set[str] = set()
@@ -354,6 +447,8 @@ def check_other_engines_resident(target_engine: str) -> list[dict[str, str]]:
             if entry is None or entry["pid"] in seen_pids:
                 continue
             seen_pids.add(entry["pid"])
+            if listener and entry["pid"] == str(listener):
+                continue
             if _descends_from(entry["pid"], target_pids, parent):
                 logger.debug(
                     "tolerated %s pid=%s: runtime delegated by %s",

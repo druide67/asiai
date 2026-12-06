@@ -13,7 +13,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from asiai.engines.base import GenerateResult, InferenceEngine, ModelInfo
+from asiai.engines.base import GenerateResult, InferenceEngine, ModelInfo, reasoning_delta
 from asiai.engines.detect import http_get_json
 
 logger = logging.getLogger("asiai.engines.openai_compat")
@@ -63,21 +63,24 @@ class OpenAICompatEngine(InferenceEngine):
 
     def list_running(self) -> list[ModelInfo]:
         data, _ = http_get_json(f"{self.base_url}/v1/models", **self._http_kwargs())
-        if data is None:
+        entries = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
             return []
         models = []
-        for m in data.get("data", []):
+        for m in entries:
+            if not isinstance(m, dict):
+                continue
             # llama.cpp's /v1/models exposes the real model size under meta.size; prefer it
             # over the per-process footprint estimate below (identical across co-loaded models
             # and wrong). Absent (LM Studio / mlx-lm) -> 0 -> the estimate fills in.
-            meta = m.get("meta") or {}
+            meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
             try:
                 size = int(meta.get("size") or 0)
             except (TypeError, ValueError):
                 size = 0  # tolerate a non-numeric meta.size rather than abort the listing
             models.append(
                 ModelInfo(
-                    name=self._display_name(m.get("id", "unknown")),
+                    name=self._display_name(str(m.get("id") or "unknown")),
                     format=self._model_format,
                     size_vram=size,
                 )
@@ -149,6 +152,7 @@ class OpenAICompatEngine(InferenceEngine):
         content_chunks = 0
         completion_tokens = 0
         prompt_tokens = 0
+        cached_tokens: int | None = None
 
         try:
             body = json.dumps(payload).encode()
@@ -176,6 +180,10 @@ class OpenAICompatEngine(InferenceEngine):
                             completion_tokens = usage["completion_tokens"]
                         if "prompt_tokens" in usage:
                             prompt_tokens = usage["prompt_tokens"]
+                        details = usage.get("prompt_tokens_details") or {}
+                        reported = details.get("cached_tokens", usage.get("cached_tokens"))
+                        if reported is not None:
+                            cached_tokens = reported
 
                     choices = chunk.get("choices", [])
                     if not choices:
@@ -188,9 +196,7 @@ class OpenAICompatEngine(InferenceEngine):
                         # delta.reasoning_content (llama.cpp) or delta.reasoning
                         # (mlx-lm). Counted in throughput (they are real decode
                         # work), excluded from `text` (clean output).
-                        reasoning = (delta.get("reasoning_content") or "") + (
-                            delta.get("reasoning") or ""
-                        )
+                        reasoning = reasoning_delta(delta)
                     else:
                         content = choices[0].get("text", "") or ""
                         reasoning = ""
@@ -252,6 +258,7 @@ class OpenAICompatEngine(InferenceEngine):
             prompt_eval_duration_ms=0.0,  # client-only: no server prefill timing
             generation_duration_ms=round(generation_s * 1000, 1),
             prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
             prefill_tok_s=prefill_tok_s,
             tokens_source=tokens_source,
             model=model,

@@ -149,10 +149,12 @@ Die Karte ist ein 1200x630 Bild im dunklen Design mit:
 - Spezifikations-Banner: Quantisierung, RAM, GPU-Kerne, Kontextgröße
 - Terminal-Stil-Balkendiagramm der tok/s pro Engine
 - Gewinner-Hervorhebung mit Delta (z.B. „2.4x")
-- Metrik-Chips: tok/s, TTFT, Stabilität, VRAM, Leistung (W + tok/s/W), Engine-Version
+- Metrik-Chips pro Engine: TTFT, p90 tok/s, VRAM, Leistung (Watt mit benannter Schiene, `SoC` oder `GPU`, und J/tok auf SoC-Leistung), Stabilität
 - asiai-Branding
 
 Das SVG wird in `~/.local/share/asiai/cards/` gespeichert. Mit `--share` wird auch ein PNG von der API heruntergeladen.
+
+Das MCP-Tool `run_benchmark` mit `card: true` zeichnet eine andere Karte. Ihr Leistungs-Chip gibt tok/s/W auf der benannten Schiene an, und der Effizienz-Chip wird für die bessere Engine nur hervorgehoben, wenn beide auf SoC-Leistung gemessen wurden.
 
 ## Community-Sharing
 

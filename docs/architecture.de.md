@@ -14,7 +14,7 @@ Wie Daten durch asiai fließen — von Hardware-Sensoren zu Ihrem Terminal, Brow
 
 | Schicht | Dateien | Rolle |
 |---------|---------|-------|
-| **Engines** | `src/asiai/engines/` | ABC `InferenceEngine` + 7 Adapter (Ollama, LM Studio, mlx-lm, llama.cpp, oMLX, vllm-mlx, Exo). Basisklasse `OpenAICompatEngine` für OpenAI-kompatible Engines. |
+| **Engines** | `src/asiai/engines/` | ABC `InferenceEngine` + ein Adapter pro unterstützter Engine. Basisklasse `OpenAICompatEngine` für OpenAI-kompatible Engines. |
 | **Kollektoren** | `src/asiai/collectors/` | Systemmetriken: `gpu.py` (ioreg), `system.py` (CPU, Speicher, Thermal), `processes.py` (Inferenzaktivität via lsof). |
 | **Benchmark** | `src/asiai/benchmark/` | `runner.py` (Warmup + N Durchläufe, Median, Stddev, CI95), `prompts.py` (Testprompts), `card.py` (SVG-Kartenerzeugung). |
 | **Speicherung** | `src/asiai/storage/` | `db.py` (SQLite WAL, gesamtes CRUD), `schema.py` (Tabellen + Migrationen). |
@@ -65,6 +65,6 @@ KI-Agent → stdio/SSE/HTTP → FastMCP → Tool-Aufruf
 
 1. **Null Abhängigkeiten für den Kern** — CLI, Kollektoren, Engines, Speicherung verwenden nur die Python-Standardbibliothek. Optionale Extras (`[web]`, `[tui]`, `[mcp]`) fügen Abhängigkeiten nur bei Bedarf hinzu.
 2. **Gemeinsame Datenschicht** — Dieselbe SQLite-Datenbank bedient CLI, Web, MCP und Prometheus. Keine separaten Datenspeicher.
-3. **Adapter-Pattern** — Alle 7 Engines implementieren das ABC `InferenceEngine`. Eine neue Engine hinzufügen = 1 Datei + Registrierung in `detect.py`.
+3. **Adapter-Pattern** — Jeder Engine-Adapter implementiert das ABC `InferenceEngine`. Eine neue Engine hinzufügen = 1 Datei + Registrierung in `detect.py`.
 4. **Lazy Imports** — Jeder CLI-Befehl importiert seine Abhängigkeiten lokal, um die Startzeit kurz zu halten.
 5. **macOS-nativ** — `ioreg` für GPU, `launchd` für Daemons, `lsof` für Inferenzaktivität. Keine Linux-Abstraktionen.

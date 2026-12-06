@@ -149,10 +149,12 @@ The card is a 1200x630 dark-themed image with:
 - Specs banner: quantization, RAM, GPU cores, context size
 - Terminal-style bar chart of tok/s per engine
 - Winner highlight with delta (e.g., "2.4x")
-- Metric chips: tok/s, TTFT, stability, VRAM, power (W + tok/s/W), engine version
+- Metric chips per engine: TTFT, p90 tok/s, VRAM, power (watts with the rail named, `SoC` or `GPU`, and J/tok on SoC power), stability
 - asiai branding
 
 The SVG is saved to `~/.local/share/asiai/cards/`. With `--share`, a PNG is also downloaded from the API.
+
+The MCP tool `run_benchmark` with `card: true` draws a different card. Its power chip gives tok/s/W on the named rail, and the efficiency chip is highlighted for the better engine only when both were measured on SoC power.
 
 ## Community sharing
 

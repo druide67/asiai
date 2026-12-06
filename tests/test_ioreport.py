@@ -238,16 +238,26 @@ class TestIOReportHardware:
         reading = sampler.sample()
         sampler.close()
 
-        # At idle, GPU should be >= 0 and CPU should be > 0
-        assert reading.gpu_watts >= 0.0
-        assert reading.cpu_watts > 0.0
-        assert reading.ane_watts >= 0.0
-        assert reading.dram_watts >= 0.0
-        assert reading.dcs_watts >= 0.0
         assert reading.interval_s > 0.5
-        assert reading.total_watts > 0.0
+        assert reading.rails_present, "a real sample reads at least one energy channel"
+        assert reading.gpu_watts >= 0.0 and reading.ane_watts >= 0.0
+        # A required rail is either read or absent and zero. The CPU runs this
+        # test, so a CPU rail that is read cannot be at 0 W: counters that are
+        # not being refreshed make the rail absent instead.
+        for rail in ("cpu", "dram", "dcs", "gpu"):
+            watts = getattr(reading, f"{rail}_watts")
+            if rail in reading.rails_present:
+                assert watts >= 0.0
+            elif rail != "gpu" or "gpu_nj" not in reading.rails_present:
+                assert watts == 0.0, f"{rail} absent but reported {watts} W"
+        if "cpu" in reading.rails_present:
+            assert reading.cpu_watts > 0.0
+        if not reading.has_required_rails:
+            assert reading.soc_watts is None and reading.soc_joules is None
+            read = sorted(reading.rails_present)
+            pytest.skip(f"required energy rail not read on this machine (rails read: {read})")
         # soc_watts adds the DCS (DRAM controller) rail on top of total_watts.
-        assert reading.soc_watts >= reading.total_watts
+        assert reading.soc_watts >= reading.total_watts > 0.0
         assert reading.soc_joules > 0.0
 
     def test_context_manager(self):
@@ -258,3 +268,55 @@ class TestIOReportHardware:
             time.sleep(1)
             reading = sampler.sample()
             assert reading.interval_s > 0.5
+
+
+# ── rail names: bare, per instance (macOS 27.2), per die (two-die chips) ──
+
+
+class TestRailNames:
+    def test_instance_suffixed_rails_are_read(self):
+        chans = [
+            ("CPU Energy", "mJ", 16000),
+            ("GPU0", "mJ", 4000),
+            ("DRAM0", "mJ", 2000),
+            ("DCS0", "mJ", 2000),
+            ("ANE0", "mJ", 0),
+            ("GPU Energy", "nJ", 4_100_000_000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=4.0)
+        assert {"gpu", "cpu", "dram", "dcs", "gpu_nj"} <= r.rails_present
+        assert r.gpu_watts == 1.0 and r.cpu_watts == 4.0
+        assert r.soc_watts == 6.0
+
+    def test_two_die_chip_sums_each_rail_over_its_dies(self):
+        chans = [
+            ("DIE_0_CPU Energy", "mJ", 3000),
+            ("DIE_1_CPU Energy", "mJ", 1000),
+            ("GPU0_0", "mJ", 2000),
+            ("DRAM0_0", "mJ", 500),
+            ("DRAM0_1", "mJ", 1500),
+            ("DCS0_0", "mJ", 1000),
+            ("DCS0_1", "mJ", 1000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=2.0)
+        assert r.cpu_watts == 2.0 and r.dram_watts == 1.0 and r.dcs_watts == 1.0
+        assert r.soc_watts == 5.0
+
+    def test_unrelated_channels_sharing_a_prefix_are_ignored(self):
+        chans = [("GPU SRAM0", "mJ", 9000), ("DIE_0_MCPM0", "mJ", 9000), ("PCPUDTL57", "mJ", 9000)]
+        r = IOReportSampler._reading_from_channels(chans, interval=1.0)
+        assert r.rails_present == frozenset() and r.gpu_watts == 0.0
+
+    def test_required_rail_that_counted_nothing_is_absent_not_zero_watts(self):
+        """Counters not being refreshed read 0: no package figure, and the GPU
+        falls back to its nJ aggregate."""
+        chans = [
+            ("CPU Energy", "mJ", 0),
+            ("GPU0", "mJ", 0),
+            ("DRAM0", "mJ", 0),
+            ("DCS0", "mJ", 0),
+            ("GPU Energy", "nJ", 2_000_000_000),
+        ]
+        r = IOReportSampler._reading_from_channels(chans, interval=2.0)
+        assert r.rails_present == frozenset({"gpu_nj"})
+        assert r.soc_watts is None and r.gpu_watts == 1.0

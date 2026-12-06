@@ -3,8 +3,7 @@
 Ports the decision logic validated in the 2026-06 campaign — deterministic gates
 on validity / TTFT / prefix-cache reuse, then tiers (★ winner · ✓ viable ·
 ⚠ reserve · ✗ eliminated) grouped per machine — into asiai itself, replacing the
-external ``aggregate.py`` hack. Since schema ``agentic-v4`` (current: ``agentic-v5``)
-every column is read
+external ``aggregate.py`` hack. Since schema ``agentic-v4`` every column is read
 from the JSON's own self-describing fields (``hw_chip``, ``machine_model``,
 ``ram_gb``, ``powermode``, ``engine_version``); for legacy ``agentic-v3`` JSON it
 falls back to parsing the file stem.
@@ -125,6 +124,9 @@ def summarize_agentic(data: dict, stem: str = "") -> dict[str, Any]:
     decs = [r.get("decode_tok_s") for r in runs if (r.get("decode_tok_s") or 0) > 0]
 
     return {
+        # Figures of two schemas are not comparable: the renderers never rank
+        # rows across this field.
+        "schema": data.get("schema_version") or None,
         "machine": _machine_label(data.get("hw_chip"), stem),
         "hw_chip": data.get("hw_chip"),
         "model": _parse_model(stem, model_id),

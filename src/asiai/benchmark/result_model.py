@@ -337,6 +337,31 @@ def from_standard(payload: dict) -> BenchResult:
     mp = qg.get("memory_pressure")
     if mp is not None:
         gates.append(Gate("memory_pressure", not mp.get("alerted"), _fmt(mp.get("alert_reason"))))
+    # A positive temperature no pair of runs could judge is red: sampling was
+    # not seen applied. At temperature 0, differing outputs fail determinism.
+    sampling = qg.get("sampling") or {}
+    if sampling:
+        groups = sampling.get("identical_groups") or []
+        if sampling.get("status") == "unknown":
+            detail = "not judged: no two runs share a prompt"
+        else:
+            detail = f"{len(groups)} group(s) of identical outputs" if groups else ""
+        gates.append(
+            Gate(
+                "sampling_not_applied",
+                sampling.get("status") != "unknown" and not sampling.get("detected"),
+                detail,
+            )
+        )
+        if sampling.get("status") == "greedy" and sampling.get("deterministic") is not None:
+            n = len(sampling.get("differing_groups") or [])
+            gates.append(
+                Gate(
+                    "determinism",
+                    bool(sampling["deterministic"]),
+                    f"{n} prompt(s) with differing outputs at temperature 0" if n else "",
+                )
+            )
     # Energy gates exist only when something was measured: "not measured" is
     # not a failure, it is an absence. A refusal splits in two so --fail-on-gate
     # can name the cause: thermal (the machine) vs provenance (the instrument).
@@ -493,6 +518,31 @@ def from_agentic(payload: dict) -> BenchResult:
         if comparable is None:
             comparable = not thinking.get("reasoning_detected")
         gates.append(Gate("thinking", bool(comparable), _fmt(status)))
+    # A positive temperature no pair of runs could judge is red: sampling was
+    # not seen applied. At temperature 0, differing outputs fail determinism.
+    sampling = gates_block.get("sampling") or {}
+    if sampling:
+        groups = sampling.get("identical_groups") or []
+        if sampling.get("status") == "unknown":
+            detail = "not judged: no two runs share a prompt"
+        else:
+            detail = f"{len(groups)} group(s) of identical outputs" if groups else ""
+        gates.append(
+            Gate(
+                "sampling_not_applied",
+                sampling.get("status") != "unknown" and not sampling.get("detected"),
+                detail,
+            )
+        )
+        if sampling.get("status") == "greedy" and sampling.get("deterministic") is not None:
+            n = len(sampling.get("differing_groups") or [])
+            gates.append(
+                Gate(
+                    "determinism",
+                    bool(sampling["deterministic"]),
+                    f"{n} prompt(s) with differing outputs at temperature 0" if n else "",
+                )
+            )
     others = gates_block.get("other_engines_resident")
     if others is not None:
         names = ", ".join(sorted({o.get("engine", "?") for o in others}))
@@ -507,6 +557,7 @@ def from_agentic(payload: dict) -> BenchResult:
         direction="higher",
     )
     conditions = _base_conditions(payload)
+    # Only exports older than agentic-v6 carry this flag.
     if payload.get("cold_warm_repeats"):
         conditions["cold_warm_repeats"] = "true (verdict rests on repeat 0's cold run)"
     # Decode throughput falls off with depth, so a tok/s figure is meaningless
@@ -814,6 +865,162 @@ _CODE_SUITE_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Suites whose turns end in a tool call, hence carry ``pct_non_truncated``.
+_CODE_TOOLCALL_SUITES: tuple[str, ...] = ("tool_call", "tool_call_stress")
+_CODE_JUDGED_SUITES: tuple[str, ...] = ("coding", "coding_hard")
+# Highest share (%) of tool-call turns that may end on the length limit before
+# the ``truncation`` gate fails: past it the run measures the output budget.
+CODE_TRUNCATION_MAX_PCT = 5.0
+# Requests to the measured engine that may end in an error (HTTP error, no
+# response) before the ``request_errors`` gate fails: they measure the transport.
+CODE_REQUEST_ERRORS_MAX = 0
+# Planned turns or episodes that may be left unplayed before the
+# ``not_run`` gate fails: they are absent from every percentage of the run.
+NOT_RUN_MAX = 0
+_NOT_RUN_KEYS: tuple[tuple[str, str], ...] = (
+    ("turns_not_run", "turns"),
+    ("episodes_not_run", "episodes"),
+)
+CODE_GATE_NAMES: frozenset[str] = frozenset(
+    {
+        "truncation",
+        "request_errors",
+        "not_run",
+        *(f"{suite}_judge" for suite in _CODE_JUDGED_SUITES),
+    }
+)
+INSTRUCT_TRUNCATION_MAX_PCT = CODE_TRUNCATION_MAX_PCT
+INSTRUCT_REQUEST_ERRORS_MAX = CODE_REQUEST_ERRORS_MAX
+INSTRUCT_GATE_NAMES: frozenset[str] = frozenset({"truncation", "request_errors", "not_run"})
+THINKING_ABLATION_GATE_NAMES: frozenset[str] = frozenset({"not_run"})
+# Counts a block carries next to its percentages, shown as metrics.
+_COUNT_METRICS: tuple[tuple[str, str], ...] = (
+    ("turns_not_run", "turns not run"),
+    ("episodes_not_run", "episodes not run"),
+    ("empty_responses", "empty responses"),
+    ("truncated_responses", "truncated responses"),
+)
+
+
+def _not_run_gate(blocks: dict) -> Gate | None:
+    """Planned turns and episodes left unplayed, summed over blocks."""
+    counts: dict[str, int] = {}
+    for block in blocks.values():
+        if not isinstance(block, dict):
+            continue
+        for key, unit in _NOT_RUN_KEYS:
+            value = _num(block.get(key))
+            if value is not None:
+                counts[unit] = counts.get(unit, 0) + int(value)
+    if not counts:
+        return None
+    total = sum(counts.values())
+    what = ", ".join(f"{n} {unit}" for unit, n in counts.items())
+    return Gate("not_run", total <= NOT_RUN_MAX, f"{what} planned but not run (max {NOT_RUN_MAX})")
+
+
+def _count_metrics(block: dict) -> list[MetricValue]:
+    return [
+        MetricValue(key, label, _num(block.get(key)), direction="lower")
+        for key, label in _COUNT_METRICS
+        if _num(block.get(key)) is not None
+    ]
+
+
+def _instruct_truncation_gate(instruct_results: dict) -> Gate | None:
+    """Share of scored prompts and episodes with a turn cut by the length limit."""
+    truncated = 0
+    scored = 0
+    for block in instruct_results.values():
+        if not isinstance(block, dict):
+            continue
+        count = _num(block.get("truncated_responses"))
+        n = int(block.get("prompts_scored") or block.get("episodes") or 0)
+        if count is None or n <= 0:
+            continue
+        truncated += int(count)
+        scored += n
+    if not scored:
+        return None
+    pct = round(100.0 * truncated / scored, 1)
+    return Gate(
+        "truncation",
+        pct <= INSTRUCT_TRUNCATION_MAX_PCT,
+        f"{truncated} of {scored} prompts and episodes hit the length limit "
+        f"({pct}%, max {INSTRUCT_TRUNCATION_MAX_PCT}%)",
+    )
+
+
+def _code_truncation_gate(code_results: dict) -> Gate | None:
+    """Share of tool-call turns cut by the length limit, pooled over suites."""
+    weights: list[int] = []
+    kept: list[float] = []
+    for suite in _CODE_TOOLCALL_SUITES:
+        block = code_results.get(suite)
+        value = _num(block.get("pct_non_truncated")) if isinstance(block, dict) else None
+        if value is None:
+            continue
+        weights.append(int(block.get("turns_scored") or 0))
+        kept.append(value)
+    if not kept:
+        return None
+    # A payload without turn counts weighs its suites equally.
+    counted = all(w > 0 for w in weights)
+    pool = weights if counted else [1] * len(kept)
+    pct = round(100.0 - sum(w * k for w, k in zip(pool, kept)) / sum(pool), 1)
+    scope = f"{sum(pool)} tool-call turns" if counted else "tool-call turns"
+    return Gate(
+        "truncation",
+        pct <= CODE_TRUNCATION_MAX_PCT,
+        f"{pct}% of {scope} hit the length limit (max {CODE_TRUNCATION_MAX_PCT}%)",
+    )
+
+
+def _code_request_errors_gate(code_results: dict) -> Gate | None:
+    """Requests that ended in an error, summed over the suites that count them."""
+    errors = 0
+    sent = 0
+    reporting: list[str] = []
+    for suite, block in code_results.items():
+        count = _num(block.get("count_request_errors")) if isinstance(block, dict) else None
+        if count is None:
+            continue
+        reporting.append(suite)
+        errors += int(count)
+        sent += int(block.get("turns_scored") or block.get("requests") or 0)
+    if not reporting:
+        return None
+    unit = "tool-call turns" if set(reporting) <= set(_CODE_TOOLCALL_SUITES) else "requests"
+    scope = f"{sent} {unit}" if sent else unit
+    return Gate(
+        "request_errors",
+        errors <= CODE_REQUEST_ERRORS_MAX,
+        f"{errors} of {scope} ended in a request error (max {CODE_REQUEST_ERRORS_MAX})",
+    )
+
+
+def _instruct_request_errors_gate(instruct_results: dict) -> Gate | None:
+    """Scored prompts and episodes with a failed request, summed over blocks."""
+    errors = 0
+    scored = 0
+    seen = False
+    for block in instruct_results.values():
+        count = _num(block.get("count_request_errors")) if isinstance(block, dict) else None
+        if count is None:
+            continue
+        seen = True
+        errors += int(count)
+        scored += int(block.get("prompts_scored") or block.get("episodes") or 0)
+    if not seen:
+        return None
+    return Gate(
+        "request_errors",
+        errors <= INSTRUCT_REQUEST_ERRORS_MAX,
+        f"{errors} of {scored} prompts and episodes had a request error "
+        f"(max {INSTRUCT_REQUEST_ERRORS_MAX})",
+    )
+
+
 def from_code(payload: dict) -> BenchResult:
     cr = payload.get("code_results") or {}
     repeats = int(payload.get("repeats") or 1)
@@ -835,6 +1042,7 @@ def from_code(payload: dict) -> BenchResult:
                     direction="lower",
                 )
             )
+        metrics.extend(_count_metrics(block))
         hero = metrics[0] if metrics else None
         subjects.append(
             Subject(
@@ -850,7 +1058,16 @@ def from_code(payload: dict) -> BenchResult:
     # MUST show as "not graded" (missing ≠ zero), never blended into the
     # deterministic headline.
     gates: list[Gate] = []
-    for suite in ("coding", "coding_hard"):
+    truncation = _code_truncation_gate(cr)
+    if truncation is not None:
+        gates.append(truncation)
+    request_errors = _code_request_errors_gate(cr)
+    if request_errors is not None:
+        gates.append(request_errors)
+    not_run = _not_run_gate(cr)
+    if not_run is not None:
+        gates.append(not_run)
+    for suite in _CODE_JUDGED_SUITES:
         block = cr.get(suite)
         if not isinstance(block, dict):
             continue
@@ -1024,6 +1241,7 @@ def from_instruct(payload: dict) -> BenchResult:
             (m for m in metrics if m.key in ("prompt_level_strict", "pct_primary_delivered")),
             metrics[0] if metrics else None,
         )
+        metrics.extend(_count_metrics(block))
         subjects.append(
             Subject(
                 label=label,
@@ -1044,7 +1262,15 @@ def from_instruct(payload: dict) -> BenchResult:
             "scenarios": ", ".join(payload.get("scenarios") or []),
             **({"runs_per_prompt": str(payload["repeats"])} if payload.get("repeats") else {}),
         },
-        gates=[],
+        gates=[
+            g
+            for g in (
+                _instruct_truncation_gate(ir),
+                _instruct_request_errors_gate(ir),
+                _not_run_gate(ir),
+            )
+            if g is not None
+        ],
         provenance=_provenance(payload),
         headline=_headline_metric("instruct", payload),
         raw=payload,
@@ -1053,7 +1279,8 @@ def from_instruct(payload: dict) -> BenchResult:
 
 def from_thinking_ablation(payload: dict) -> BenchResult:
     subjects: list[Subject] = []
-    for cell in payload.get("cells") or []:
+    cells = payload.get("cells") or []
+    for cell in cells:
         if not isinstance(cell, dict):
             continue
         n_turns = int(cell.get("turns") or 0)
@@ -1079,6 +1306,7 @@ def from_thinking_ablation(payload: dict) -> BenchResult:
                 _num(cell.get("reasoning_chars_mean")),
                 direction="neutral",
             ),
+            *_count_metrics(cell),
         ]
         subjects.append(
             Subject(
@@ -1095,7 +1323,7 @@ def from_thinking_ablation(payload: dict) -> BenchResult:
         subjects=subjects,
         winner=None,
         conditions={**_base_conditions(payload), "load": _fmt(payload.get("load"))},
-        gates=[],
+        gates=[g for g in (_not_run_gate(dict(enumerate(cells))),) if g is not None],
         provenance=_provenance(payload),
         headline=_headline_metric("thinking-ablation", payload),
         raw=payload,
@@ -1116,12 +1344,22 @@ _ADAPTERS = {
 # Gate names build_result() can emit, by bench type; --fail-on-gate refuses a
 # name outside it (a typo enforces nothing). Kept in sync by a structural test.
 DOCUMENTED_GATES: dict[str, frozenset[str]] = {
-    "standard": frozenset({"thermal", "memory_pressure", "energy_provenance", "energy_thermal"}),
+    "standard": frozenset(
+        {
+            "thermal",
+            "memory_pressure",
+            "energy_provenance",
+            "energy_thermal",
+            "sampling_not_applied",
+            "determinism",
+        }
+    ),
     "language": frozenset({"dataset_coverage", "fluency_judge"}),
     "burst": BURST_GATE_NAMES,
-    # code names its gates from the data (`{suite}_judge`); instruct and
-    # thinking-ablation emit none. For those the CLI accepts any name the
-    # result actually emitted.
+    "code": CODE_GATE_NAMES,
+    "instruct": INSTRUCT_GATE_NAMES,
+    "thinking-ablation": THINKING_ABLATION_GATE_NAMES,
+    # The CLI also accepts any name a finished result actually emitted.
     "agentic": frozenset(
         {
             "early_stop",
@@ -1133,6 +1371,8 @@ DOCUMENTED_GATES: dict[str, frozenset[str]] = {
             "thermal",
             "thinking",
             "other_engines_resident",
+            "sampling_not_applied",
+            "determinism",
         }
     ),
 }

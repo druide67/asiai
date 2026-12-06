@@ -131,7 +131,7 @@ normal request parameter it is silently ignored. It must be set at launch.
    The latency columns above are therefore *session-resume* numbers, which is the metric
    an agent lives on — but they never were cold starts, and engines without a persistent
    bank could not benefit from the same effect between runs. The bench protocol now
-   purges the bank per cell and fails closed on replayed phases (agentic-v5).
+   purges the bank per cell and fails closed on replayed phases (since agentic-v5).
 
 Two engines with native MTP, vmlx and vllm-mlx, could not be measured in time.
 

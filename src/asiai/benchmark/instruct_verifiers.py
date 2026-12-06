@@ -66,7 +66,9 @@ def number_bullets(response: str, args: dict[str, Any]) -> bool:
 
 
 def number_sections(response: str, args: dict[str, Any]) -> bool:
-    n = len(re.findall(r"(?m)^\s*#{1,6}\s+\S", response))
+    # A section is a heading of the level the instruction names (`##` by default).
+    level = int(args.get("level", 2))
+    n = len(re.findall(rf"(?m)^\s*#{{{level}}}\s+\S", response))
     return _relate(n, args)
 
 
@@ -198,26 +200,35 @@ def verify(vtype: str, response: str, args: dict[str, Any], *, loose: bool = Fal
         raise KeyError(f"unknown instruction type: {vtype}")
     if not loose:
         return fn(response, args)
-    return any(fn(v, args) for v in _loose_variants(response))
+    # An emptied variant would satisfy every "must not contain" check.
+    return any(fn(v, args) for v in _loose_variants(response) if v.strip())
 
 
 def evaluate_prompt(response: str, instructions: list[dict[str, Any]]) -> dict[str, Any]:
     """Score one prompt's response against its list of ``{type, args}`` checks.
 
-    Returns per-instruction strict/loose results plus the prompt-level booleans
-    (all instructions obeyed) for both modes.
+    Returns per-instruction strict/loose results (``id`` is the instruction's own
+    id, else ``<position>:<type>``) plus the prompt-level booleans (all
+    instructions obeyed) for both modes. An empty or whitespace-only
+    response is no answer: it fails every instruction, including the ones an
+    empty string would satisfy vacuously (forbidden words, no commas, case).
     """
+    empty = not response.strip()
     per: list[dict[str, Any]] = []
-    for ins in instructions:
+    for idx, ins in enumerate(instructions):
         vtype, args = ins["type"], ins.get("args", {})
+        if vtype not in REGISTRY:
+            raise KeyError(f"unknown instruction type: {vtype}")
         per.append(
             {
+                "id": str(ins.get("id") or f"{idx}:{vtype}"),
                 "type": vtype,
-                "strict": verify(vtype, response, args, loose=False),
-                "loose": verify(vtype, response, args, loose=True),
+                "strict": not empty and verify(vtype, response, args, loose=False),
+                "loose": not empty and verify(vtype, response, args, loose=True),
             }
         )
     return {
+        "empty": empty,
         "instructions": per,
         "prompt_strict": all(p["strict"] for p in per) if per else False,
         "prompt_loose": all(p["loose"] for p in per) if per else False,

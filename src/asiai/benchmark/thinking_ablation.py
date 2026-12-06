@@ -16,7 +16,11 @@ tokens at turn N. Crucially the history is rebuilt WITH ``reasoning_content`` so
 ``preserve_thinking`` has a real effect — the template keeps or strips it per the
 flag (without this, preserve ON vs OFF would be a no-op and the numbers identical).
 
-JSON-only (schema ``thinking-ablation-v1``); no DB write.
+A conversation stops on a tool call that cannot be replayed as history: the
+turns left unplayed are counted in ``turns_not_run`` and ``pct_clean`` covers
+the turns played only.
+
+JSON-only (schema ``thinking-ablation-v2``); no DB write.
 """
 
 from __future__ import annotations
@@ -25,7 +29,13 @@ import statistics
 import time
 from typing import Any
 
-from asiai.benchmark.code_eval import chat
+from asiai.benchmark.code_eval import (
+    DEFAULT_MAX_TOKENS,
+    chat,
+    history_replayable,
+    resolve_max_tokens,
+    sent_max_tokens,
+)
 from asiai.benchmark.code_eval_scenarios import (
     ABLATION_TOOLCALL_TURNS,
     STRESS_TOOLCALL_SYSTEM,
@@ -35,7 +45,7 @@ from asiai.benchmark.code_eval_scenarios import (
 from asiai.benchmark.output_gates import score_toolcall_turn
 from asiai.collectors.system import collect_run_metadata
 
-SCHEMA_VERSION = "thinking-ablation-v1"
+SCHEMA_VERSION = "thinking-ablation-v2"
 
 # enable_thinking / preserve_thinking per cell (preserve None = not sent: moot when
 # no reasoning is generated).
@@ -118,6 +128,7 @@ def _run_one_config(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     eb = _ablation_extra(extra_body, cfg["enable_thinking"], cfg["preserve_thinking"])
     messages: list[dict[str, Any]] = [{"role": "system", "content": STRESS_TOOLCALL_SYSTEM}]
@@ -129,7 +140,7 @@ def _run_one_config(
             model,
             messages,
             tools=TOOLS,
-            max_tokens=1024,
+            max_tokens=max_tokens,
             extra_body=eb,
             api_key=api_key,
             timeout=timeout,
@@ -148,13 +159,16 @@ def _run_one_config(
                 "error": res.error,
             }
         )
-        messages.extend(_continue_with_reasoning(res, turn["tool_result"]))
         if on_progress:
             on_progress(
                 f"  [{cfg['id']} t{idx + 1}/{len(ABLATION_TOOLCALL_TURNS)}] "
                 f"clean={per_turn[-1]['clean']} lat={res.latency_ms}ms "
                 f"ctx={res.prompt_tokens}"
             )
+        if not history_replayable(res):
+            # The turn is scored; the rest of the conversation is not played.
+            break
+        messages.extend(_continue_with_reasoning(res, turn["tool_result"]))
     n = len(per_turn)
     ctx_first = per_turn[0]["prompt_tokens"] if per_turn else None
     ctx_last = per_turn[-1]["prompt_tokens"] if per_turn else None
@@ -164,6 +178,7 @@ def _run_one_config(
         "enable_thinking": cfg["enable_thinking"],
         "preserve_thinking": cfg["preserve_thinking"],
         "turns": n,
+        "turns_not_run": len(ABLATION_TOOLCALL_TURNS) - n,
         "pct_clean": (round(100.0 * sum(1 for t in per_turn if t["clean"]) / n, 1) if n else None),
         "latency_ms_mean": _mean([t["latency_ms"] for t in per_turn]),
         "ctx_tokens_first_turn": ctx_first,
@@ -188,8 +203,14 @@ def run_thinking_ablation(
     include_host: bool = False,
     engine_version: str = "",
     on_progress: Any = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
-    """Run the tool-call-stress load under each thinking config → ablation dict."""
+    """Run the tool-call-stress load under each thinking config → ablation dict.
+
+    ``max_tokens`` replaces the generic per-turn output budget, recorded as
+    ``max_tokens_default``; runs with different budgets are not comparable.
+    """
+    budget = resolve_max_tokens(max_tokens)
     started = int(time.time())
     cfgs = configs or ABLATION_CONFIGS
     cells = [
@@ -201,6 +222,7 @@ def run_thinking_ablation(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
         for c in cfgs
     ]
@@ -212,6 +234,7 @@ def run_thinking_ablation(
         "started_at": started,
         "finished_at": int(time.time()),
         "load": "tool-call-stress",
+        "max_tokens_default": sent_max_tokens(budget, extra_body),
         "cells": cells,
     }
     out.update(

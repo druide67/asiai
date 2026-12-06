@@ -64,7 +64,7 @@ Benchmark: qwen3.5
 | **tok/s** | 生成速度（トークン/秒）、プロンプト処理を除く |
 | **TTFT** | 最初のトークンまでの時間 — プロンプト処理のレイテンシ |
 | **Power** | GPU消費電力（ワット）（`sudo powermetrics`） |
-| **tok/s/W** | エネルギー効率 — ワットあたりの毎秒トークン数 |
+| **tok/s/W** | GPUレールのみのワットあたり毎秒トークン数（レガシー）。効率の主要指標はSoC電力に基づくJ/トークン |
 | **Stability** | 実行間のばらつき: stable (<5%)、variable (<10%)、unstable (>10%) |
 | **VRAM** | メモリ使用量 — ネイティブ（Ollama、LM Studio）または`ri_phys_footprint`による推定（全エンジン） |
 | **Thermal** | CPUスロットリング状態と速度制限パーセンテージ |

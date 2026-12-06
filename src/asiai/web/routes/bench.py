@@ -279,6 +279,10 @@ async def bench_export(request: Request) -> JSONResponse:
     )
 
 
+# Modes whose generic per-turn output budget the form may replace.
+_TURN_BUDGET_MODES = ("code", "instruct", "thinking-ablation")
+
+
 def _start_mode_bench(state, bench_type: str, form) -> JSONResponse:
     """Validate a mode form and launch its background thread."""
     engine_name = (form.get("mode_engine") or "").strip().lower()
@@ -304,6 +308,17 @@ def _start_mode_bench(state, bench_type: str, form) -> JSONResponse:
         return JSONResponse({"error": "invalid runs"}, status_code=422)
 
     opts: dict = {"runs": runs, "extra_body": extra_body}
+    if bench_type in _TURN_BUDGET_MODES:
+        raw_budget = (form.get("mode_max_tokens") or "").strip()
+        if raw_budget:
+            from asiai.benchmark.code_eval import resolve_max_tokens
+
+            try:
+                opts["turn_max_tokens"] = resolve_max_tokens(int(raw_budget))
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {"error": "max tokens: expected an integer >= 1"}, status_code=422
+                )
     if bench_type == "burst":
         from asiai.benchmark.burst import DEFAULT_BURST_SIZES, parse_burst_sizes
 
@@ -347,6 +362,7 @@ def _start_mode_bench(state, bench_type: str, form) -> JSONResponse:
         # Empty selection = the runner's own default set — never pass None
         # (it would OVERRIDE the parameter default and crash the runner).
         opts["scenarios"] = [s for s in form.getlist("instruct_scenarios") if s in ALL_SCENARIOS]
+        opts["keep_text"] = form.get("instruct_keep_text") == "on"
     elif bench_type == "agentic":
         opts["skip_long"] = form.get("agentic_skip_long") == "on"
 
@@ -440,6 +456,7 @@ def _run_mode_thread(state, bench_type: str, engine, model: str, opts: dict) -> 
                 api_key=api_key,
                 engine_version=engine_version,
                 on_progress=progress,
+                max_tokens=opts.get("turn_max_tokens"),
             )
         elif bench_type == "language":
             from asiai.benchmark.language_eval import run_language_eval
@@ -473,6 +490,8 @@ def _run_mode_thread(state, bench_type: str, engine, model: str, opts: dict) -> 
                 api_key=api_key,
                 engine_version=engine_version,
                 on_progress=progress,
+                max_tokens=opts.get("turn_max_tokens"),
+                keep_text=bool(opts.get("keep_text")),
             )
             if opts.get("scenarios"):
                 # Empty = the runner's default set; None would crash it.
@@ -489,6 +508,7 @@ def _run_mode_thread(state, bench_type: str, engine, model: str, opts: dict) -> 
                 api_key=api_key,
                 engine_version=engine_version,
                 on_progress=progress,
+                max_tokens=opts.get("turn_max_tokens"),
             )
 
         from asiai.benchmark.persist import persist_bench_run

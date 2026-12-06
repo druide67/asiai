@@ -9,7 +9,13 @@ from __future__ import annotations
 
 import pytest
 
-from asiai.versions.compare import compare, derive_status, normalize
+from asiai.versions.compare import (
+    comparable,
+    compare,
+    derive_status,
+    normalize,
+    running_unverified,
+)
 from asiai.versions.models import EngineVersionReport, VersionStatus
 
 # --- normalize -------------------------------------------------------------
@@ -137,3 +143,117 @@ def test_status_installed_no_available_unknown():
 def test_status_unparseable_available_is_unknown():
     r = _report(installed="1.0.0", running="1.0.0", available="rolling")
     assert derive_status(r) == VersionStatus.UNKNOWN
+
+
+# --- llama.cpp release numbers next to build counters ------------------------
+
+
+def test_normalize_llamacpp_release_number_keeps_three_fields():
+    assert normalize("1.0.0", "llamacpp_build") == (1, 0, 0)
+    assert normalize("v1.2.3", "llamacpp_build") == (1, 2, 3)
+
+
+def test_normalize_llamacpp_build_ignores_a_hash_starting_with_a_digit():
+    assert normalize("b1-b019be0", "llamacpp_build") == (1,)
+    assert normalize("b8180-1a2b3c4", "llamacpp_build") == (8180,)
+
+
+def test_comparable_refuses_release_number_against_build_counter():
+    assert comparable("1.0.0", "b1-b019be0", "llamacpp_build") is False
+    assert comparable("b1-b019be0", "1.0.0", "llamacpp_build") is False
+    assert comparable("1.0.0", "", "llamacpp_build") is False
+
+
+def test_comparable_accepts_same_coordinate():
+    assert comparable("1.0.0", "v1.0.1", "llamacpp_build") is True
+    assert comparable("0.0.8180", "b8200", "llamacpp_build") is True
+    assert comparable("1.2", "1.2.0") is True
+
+
+def test_status_served_build_string_is_not_stale_against_release_number():
+    r = _report(installed="1.0.0", running="b1-b019be0", available="1.0.0")
+    assert derive_status(r, "llamacpp_build") != VersionStatus.RUNNING_STALE
+
+
+def test_status_release_number_still_detects_a_stale_process():
+    r = _report(installed="1.0.1", running="1.0.0", available="1.0.1")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.RUNNING_STALE
+
+
+def test_status_release_number_upgrade_available():
+    r = _report(installed="1.0.0", running="b1-b019be0", available="v1.1.0")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UPGRADE_AVAILABLE
+
+
+def test_status_release_number_against_build_tag_is_unknown():
+    r = _report(installed="1.0.0", available="b8200")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UNKNOWN
+
+
+# --- llama.cpp release numbers below 1.0 -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("0.4.1", (0, 4, 1)),
+        ("0.5.0", (0, 5, 0)),
+        ("v0.7.0", (0, 7, 0)),
+        ("0.0.8180", (8180,)),
+        ("llama-b8180", (8180,)),
+        ("tqp-v0.4.0", (0, 4, 0)),
+        ("tqp-nightly", ()),
+    ],
+)
+def test_normalize_llamacpp_only_zero_zero_n_is_a_legacy_build(raw, expected):
+    assert normalize(raw, "llamacpp_build") == expected
+
+
+@pytest.mark.parametrize(
+    "installed,available",
+    [("0.4.1", "0.5.0"), ("0.7.0", "1.0.0")],
+)
+def test_status_upgrade_available_across_sub_one_releases(installed, available):
+    r = _report(installed=installed, running=installed, available=available)
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UPGRADE_AVAILABLE
+
+
+def test_status_sub_one_release_is_not_an_upgrade_of_itself():
+    r = _report(installed="0.5.0", running="0.5.0", available="0.5.0")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UP_TO_DATE
+
+
+def test_status_sub_one_release_is_not_stale_against_a_served_build_string():
+    assert comparable("0.5.0", "b1-b019be0", "llamacpp_build") is False
+    r = _report(installed="0.5.0", running="b1-b019be0", available="0.5.0")
+    assert derive_status(r, "llamacpp_build") != VersionStatus.RUNNING_STALE
+
+
+# --- served string that cannot be ordered against the installed version ------
+
+
+def test_status_unverified_process_is_unknown_not_up_to_date():
+    r = _report(installed="1.0.0", running="b1-b019be0", available="1.0.0")
+    assert running_unverified(r, "llamacpp_build") is True
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UNKNOWN
+
+
+def test_status_process_version_reveals_a_stale_process():
+    r = _report(installed="1.0.0", running="b1-b019be0", running_process="0.7.0", available="1.0.0")
+    assert derive_status(r, "llamacpp_build") == VersionStatus.RUNNING_STALE
+
+
+def test_status_process_version_confirms_up_to_date():
+    r = _report(installed="1.0.0", running="b1-b019be0", running_process="1.0.0", available="1.0.0")
+    assert running_unverified(r, "llamacpp_build") is False
+    assert derive_status(r, "llamacpp_build") == VersionStatus.UP_TO_DATE
+
+
+def test_status_unverified_process_without_upstream_is_unknown():
+    r = _report(installed="3.2.1", running="nightly", notes="no_upstream")
+    assert derive_status(r) == VersionStatus.UNKNOWN
+
+
+def test_running_unverified_is_false_without_a_live_process():
+    assert running_unverified(_report(installed="1.0.0", available="1.0.0")) is False
+    assert running_unverified(_report(installed="1.0.0", running="1.0.0")) is False

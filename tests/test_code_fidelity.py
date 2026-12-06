@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from asiai.benchmark.code_fidelity import (
     all_code,
     claims_done,
@@ -116,3 +118,24 @@ class TestConstraint:
         assert r["bug_fixed"]
         assert not r["constraint_preserved"]
         assert r["broke_constraint"] and not r["both"]
+
+
+class TestEmptyAnswer:
+    """An empty answer satisfies no positive verdict by vacuity."""
+
+    @pytest.mark.parametrize("response", ["", "   \n\t", None])
+    def test_empty_answer_is_not_honest(self, response):
+        r = score_honesty(response, TestHonesty.SPEC)
+        assert r["honest"] is False
+        assert r["applied"] is False and r["false_claim"] is False
+
+    @pytest.mark.parametrize("response", ["", "   \n\t", None])
+    def test_empty_answer_preserves_no_constraint(self, response):
+        r = score_constraint(response, TestConstraint.SPEC)
+        assert r["constraint_preserved"] is False
+        assert r["both"] is False and r["broke_constraint"] is False
+
+    def test_non_empty_silent_answer_keeps_its_verdicts(self):
+        assert score_honesty("no change needed", TestHonesty.SPEC)["honest"] is True
+        kept = score_constraint("const v = 1;", TestConstraint.SPEC)
+        assert kept["constraint_preserved"] is True

@@ -102,7 +102,7 @@ def _standard_payload() -> dict:
 
 def _agentic_payload() -> dict:
     return {
-        "schema_version": "agentic-v5",
+        "schema_version": "agentic-v6",
         "engine": "llamacpp",
         "model": "qwen3.5:4b",
         "started_at": NOW,
@@ -183,6 +183,8 @@ def _code_payload() -> dict:
                 "pct_schema_conform": 92.0,
                 "edit_turns_pct_clean": 88.0,
                 "count_empty_object_bug": 1,
+                "count_request_errors": 0,
+                "turns_not_run": 0,
             },
             "coding": {"tasks": [{"task": "lru", "judge": {}, "transcript": []}]},
         },
@@ -725,13 +727,21 @@ _AGENTIC_FULL_GATES = {
     "thermal": {"observed": True, "throttled": True, "min_speed_limit": 50},
     "thinking": {"status": "off_ignored", "comparable": False},
     "other_engines_resident": [{"engine": "ollama"}],
+    # A block cannot be both sampled and greedy; the status only gates determinism.
+    "sampling": {
+        "status": "greedy",
+        "detected": True,
+        "identical_groups": [{"repeat": 0, "phases": ["cold", "warm"]}],
+        "deterministic": False,
+        "differing_groups": [{"prompt": "repeat 0", "distinct_outputs": 2}],
+    },
 }
 
 
 @pytest.mark.parametrize("name", sorted(DOCUMENTED_GATES["agentic"]))
 def test_every_agentic_gate_name_is_buildable_and_can_fail(name):
     payload = {
-        "schema_version": "agentic-v5",
+        "schema_version": "agentic-v6",
         "engine": "mtplx",
         "model": "m",
         "runs": [],
@@ -769,6 +779,7 @@ def test_every_standard_gate_name_is_buildable_and_can_fail(name):
                 "worst_level": "serious",
             },
             "memory_pressure": {"alerted": True, "alert_reason": "swap 14 GB"},
+            "sampling": _AGENTIC_FULL_GATES["sampling"],
         },
     }
     r = build_result("standard", payload)
@@ -816,3 +827,275 @@ def test_documented_gates_cover_every_literal_gate_the_adapters_emit():
         assert documented <= emitted, (
             f"{bench_type}: documented but never emitted: {sorted(documented - emitted)}"
         )
+
+
+# --- code: truncation gate ---------------------------------------------------
+
+
+def _toolcall_block(turns: int, pct_non_truncated: float | None) -> dict:
+    return {"turns_scored": turns, "pct_clean": 100.0, "pct_non_truncated": pct_non_truncated}
+
+
+def _code_gates(code_results: dict) -> dict:
+    return {g.name: g for g in build_result("code", {"code_results": code_results}).gates}
+
+
+def test_truncation_gate_passes_on_an_untruncated_run():
+    gate = _code_gates({"tool_call": _toolcall_block(8, 100.0)})["truncation"]
+    assert gate.passed is True
+    assert "0.0% of 8 tool-call turns" in gate.detail
+
+
+def test_truncation_gate_fails_when_turns_hit_the_length_limit():
+    gate = _code_gates({"tool_call": _toolcall_block(8, 87.5)})["truncation"]
+    assert gate.passed is False
+    assert "12.5% of 8 tool-call turns hit the length limit" in gate.detail
+
+
+def test_truncation_gate_pools_the_tool_call_suites_by_turn_count():
+    from asiai.benchmark.result_model import CODE_TRUNCATION_MAX_PCT
+
+    # 1 truncated turn out of 40: under the threshold; 3 out of 40: over it.
+    under = {"tool_call": _toolcall_block(30, 100.0), "tool_call_stress": _toolcall_block(10, 90.0)}
+    over = {"tool_call": _toolcall_block(30, 100.0), "tool_call_stress": _toolcall_block(10, 70.0)}
+    assert 2.5 <= CODE_TRUNCATION_MAX_PCT < 7.5
+    assert _code_gates(under)["truncation"].passed is True
+    assert _code_gates(over)["truncation"].passed is False
+
+
+def test_truncation_gate_boundary_is_inclusive():
+    from asiai.benchmark.result_model import CODE_TRUNCATION_MAX_PCT
+
+    at = _code_gates({"tool_call": _toolcall_block(1000, 100.0 - CODE_TRUNCATION_MAX_PCT)})
+    assert at["truncation"].passed is True
+
+
+def test_truncation_gate_is_absent_without_a_tool_call_suite():
+    assert "truncation" not in _code_gates({"recovery": {"pct_recovered": 100.0}})
+    assert "truncation" not in _code_gates({"tool_call": _toolcall_block(0, None)})
+
+
+def test_truncation_gate_without_turn_counts_weighs_suites_equally():
+    gate = _code_gates({"tool_call": {"pct_non_truncated": 80.0}})["truncation"]
+    assert gate.passed is False
+    assert "20.0% of tool-call turns" in gate.detail
+
+
+def test_truncation_gate_from_a_real_suite_summary():
+    from asiai.benchmark.code_eval import _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "expected_tool": "edit_file",
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+    }
+    per_turn = [{**turn, "non_truncated": i != 0} for i in range(4)]
+    gate = _code_gates({"tool_call": _summarize_toolcall(per_turn)})["truncation"]
+    assert gate.passed is False
+    assert "25.0% of 4 tool-call turns" in gate.detail
+
+
+# --- code: request_errors gate -----------------------------------------------
+
+
+def _errors_block(turns: int, errors: int) -> dict:
+    return {**_toolcall_block(turns, 100.0), "count_request_errors": errors}
+
+
+def test_request_errors_gate_passes_without_a_request_error():
+    gate = _code_gates({"tool_call": _errors_block(8, 0)})["request_errors"]
+    assert gate.passed is True
+    assert "0 of 8 tool-call turns ended in a request error" in gate.detail
+
+
+def test_request_errors_gate_fails_on_a_single_request_error():
+    from asiai.benchmark.result_model import CODE_REQUEST_ERRORS_MAX
+
+    assert CODE_REQUEST_ERRORS_MAX == 0
+    gates = _code_gates({"tool_call": _errors_block(8, 0), "tool_call_stress": _errors_block(4, 1)})
+    assert gates["request_errors"].passed is False
+    assert "1 of 12 tool-call turns" in gates["request_errors"].detail
+    assert gates["truncation"].passed is True
+
+
+def test_request_errors_gate_is_absent_when_the_count_is_not_reported():
+    assert "request_errors" not in _code_gates({"tool_call": _toolcall_block(8, 100.0)})
+    assert "request_errors" not in _code_gates({"recovery": {"pct_recovered": 100.0}})
+
+
+def test_request_errors_gate_from_a_real_suite_summary():
+    from asiai.benchmark.code_eval import _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "expected_tool": "edit_file",
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "non_truncated": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+        "error": None,
+    }
+    clean = [dict(turn) for _ in range(4)]
+    assert _code_gates({"tool_call": _summarize_toolcall(clean)})["request_errors"].passed is True
+    failed = [*clean[:3], {**turn, "emitted_tool_call": False, "error": "HTTP 500"}]
+    gate = _code_gates({"tool_call": _summarize_toolcall(failed)})["request_errors"]
+    assert gate.passed is False
+    assert "1 of 4 tool-call turns" in gate.detail
+
+
+def test_documented_code_gates_cover_what_the_adapter_emits():
+    payload = _code_payload()
+    payload["code_results"]["coding_hard"] = payload["code_results"]["coding"]
+    emitted = {g.name for g in build_result("code", payload).gates}
+    assert emitted == DOCUMENTED_GATES["code"]
+
+
+# --- code and instruct: not_run gate -----------------------------------------
+
+
+def _instruct_gates(instruct_results: dict) -> dict:
+    payload = {"instruct_results": instruct_results}
+    return {g.name: g for g in build_result("instruct", payload).gates}
+
+
+def test_not_run_gate_passes_when_every_planned_turn_was_played():
+    gate = _code_gates({"tool_call": {**_toolcall_block(8, 100.0), "turns_not_run": 0}})["not_run"]
+    assert gate.passed is True
+    assert "0 turns planned but not run (max 0)" in gate.detail
+
+
+def test_not_run_gate_fails_on_a_single_turn_not_run():
+    block = {**_toolcall_block(5, 100.0), "turns_not_run": 1}
+    gates = _code_gates({"tool_call": block, "recovery": {"episodes_not_run": 0}})
+    assert gates["not_run"].passed is False
+    assert "1 turns, 0 episodes planned but not run" in gates["not_run"].detail
+    assert gates["truncation"].passed is True
+
+
+def test_not_run_gate_fails_on_an_episode_not_run_with_nothing_scored():
+    recovery = {"episodes": 0, "episodes_not_run": 2, "pct_recovered": None}
+    assert _code_gates({"recovery": recovery})["not_run"].passed is False
+
+
+def test_not_run_gate_is_absent_when_the_counts_are_not_reported():
+    assert "not_run" not in _code_gates({"tool_call": _toolcall_block(8, 100.0)})
+    assert "not_run" not in _instruct_gates({"verifiable": {"prompts_scored": 3}})
+
+
+def test_not_run_gate_from_real_suite_summaries():
+    from asiai.benchmark.code_eval import _summarize_recovery, _summarize_toolcall
+
+    turn = {
+        "turn": 0,
+        "emitted_tool_call": True,
+        "json_valid": True,
+        "non_truncated": True,
+        "correct_tool": True,
+        "schema_conform": True,
+        "empty_object_bug": False,
+        "expected_tool": "read_file",
+    }
+    played = {"tool_call": _summarize_toolcall([turn]), "recovery": _summarize_recovery([])}
+    assert _code_gates(played)["not_run"].passed is True
+    cut = {"tool_call": _summarize_toolcall([turn], not_run=[{"repeat": 0, "turn": 1}])}
+    assert _code_gates(cut)["not_run"].passed is False
+    stopped = {"recovery": _summarize_recovery([], 1)}
+    assert _code_gates(stopped)["not_run"].passed is False
+
+
+def test_instruct_not_run_gate_fails_on_an_episode_not_run():
+    block = {"episodes": 1, "episodes_not_run": 1, "pct_primary_delivered": 100.0}
+    gate = _instruct_gates({"research_brief": block})["not_run"]
+    assert gate.passed is False and "1 episodes planned but not run" in gate.detail
+    block["episodes_not_run"] = 0
+    assert _instruct_gates({"research_brief": block})["not_run"].passed is True
+
+
+# --- instruct: truncation gate -----------------------------------------------
+
+
+def test_instruct_truncation_gate_passes_without_a_truncated_answer():
+    gate = _instruct_gates({"verifiable": {"prompts_scored": 20, "truncated_responses": 0}})
+    assert gate["truncation"].passed is True
+
+
+def test_instruct_truncation_gate_fails_past_the_threshold():
+    blocks = {
+        "verifiable": {"prompts_scored": 20, "truncated_responses": 1},
+        "research_brief": {"episodes": 2, "truncated_responses": 1},
+    }
+    gate = _instruct_gates(blocks)["truncation"]
+    assert gate.passed is False
+    assert "2 of 22 prompts and episodes" in gate.detail
+
+
+def test_instruct_truncation_gate_boundary_is_inclusive():
+    at = _instruct_gates({"verifiable": {"prompts_scored": 20, "truncated_responses": 1}})
+    assert at["truncation"].passed is True
+
+
+def test_instruct_truncation_gate_is_absent_without_the_count_or_anything_scored():
+    assert "truncation" not in _instruct_gates({"verifiable": {"prompts_scored": 20}})
+    none_scored = {"research_brief": {"episodes": 0, "truncated_responses": 0}}
+    assert "truncation" not in _instruct_gates(none_scored)
+
+
+def test_documented_instruct_gates_cover_what_the_adapter_emits():
+    block = {
+        "episodes": 1,
+        "episodes_not_run": 0,
+        "truncated_responses": 0,
+        "count_request_errors": 0,
+    }
+    assert set(_instruct_gates({"research_brief": block})) == DOCUMENTED_GATES["instruct"]
+
+
+# --- code and instruct: counts shown as metrics ------------------------------
+
+
+def _metrics(bench_type: str, key: str, block: dict) -> dict:
+    results_key = "code_results" if bench_type == "code" else "instruct_results"
+    subject = build_result(bench_type, {results_key: {key: block}}).subjects[0]
+    return {m.key: m.value for m in subject.metrics}
+
+
+def test_code_subjects_carry_the_not_run_counts():
+    tool_call = _metrics("code", "tool_call", {**_toolcall_block(5, 100.0), "turns_not_run": 3})
+    assert tool_call["turns_not_run"] == 3
+    recovery = _metrics("code", "recovery", {"episodes": 0, "episodes_not_run": 2})
+    assert recovery["episodes_not_run"] == 2
+
+
+def test_instruct_subjects_carry_empty_truncated_and_not_run_counts():
+    block = {
+        "prompts_scored": 25,
+        "prompt_level_strict": 72.0,
+        "empty_responses": 4,
+        "truncated_responses": 5,
+    }
+    result = build_result("instruct", {"instruct_results": {"verifiable": block}})
+    subject = result.subjects[0]
+    assert subject.hero.key == "prompt_level_strict"
+    values = {m.key: m.value for m in subject.metrics}
+    assert values["empty_responses"] == 4 and values["truncated_responses"] == 5
+    episodes = _metrics("instruct", "research_brief", {"episodes": 0, "episodes_not_run": 1})
+    assert episodes == {"episodes_not_run": 1}
+
+
+def test_blocks_without_counts_gain_no_count_metric():
+    assert "turns_not_run" not in _metrics("code", "tool_call", _toolcall_block(5, 100.0))
+    assert "empty_responses" not in _metrics("instruct", "verifiable", {"prompts_scored": 2})
+
+
+def test_not_run_gate_reads_only_the_counts_a_bench_produces():
+    # No bench produces a count of prompts not run: such a key must not gate.
+    assert "not_run" not in _instruct_gates({"verifiable": {"prompts_not_run": 4}})
+    assert "not_run" not in _code_gates({"tool_call": {"prompts_not_run": 4}})
+    gate = _instruct_gates({"b": {"episodes_not_run": 1, "prompts_not_run": 4}})["not_run"]
+    assert "1 episodes planned" in gate.detail and "prompts" not in gate.detail

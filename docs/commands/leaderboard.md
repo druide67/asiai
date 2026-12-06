@@ -31,7 +31,7 @@ asiai leaderboard --chip "M4 Pro"
 
 Render your own `asiai bench --agentic-mode --agentic-output` results, grouped by
 deterministic gates into tiers (★ best validated throughput · ✓ viable · ⚠ reserve
-· ✗ eliminated), per `(machine, power mode)` block:
+· ✗ eliminated), per `(machine, power mode, schema)` block:
 
 ```bash
 asiai leaderboard --agentic ./my-bench-results/
@@ -43,15 +43,16 @@ Agentic bench — decision tiers
   ★ best validated throughput · ✓ viable · ⚠ reserve · ✗ eliminated.
   gates: valid≥80% · ttft≤1500ms (hard≤3000) · reuse>0.
 
-  ▰ M5 · Q4_K_S · Apple M5 Max · powermode 2
+  ▰ M5 · Q4_K_S · Apple M5 Max · powermode 2 · agentic-v6
      model · engine                 dec    peak    50K    ttft  reuse   t/s/W   RAMg  val%
   ★ TIER 1 — winner + fast
   ★  Qwopus-35B · llamacpp b9430 ▲MTP  123.3  127.5   83.8     67    0.8   1.590   29.0   100
 ```
 
-Each row is self-describing from schema `agentic-v5`: the machine, chip, power
+Each row is self-describing since schema `agentic-v4`: the machine, chip, power
 mode and engine version are read from the JSON, so the table needs no filename
-parsing or hardcoded version map. Gates match the community ranking
+parsing or hardcoded version map. Results of different schemas (`schema_version`)
+are tiered in separate blocks, and the grid shows the schema of each row. Gates match the community ranking
 (`valid ≥ 80%`); `★` ranks throughput only — the final pick also weighs output
 quality. A throttled (power mode 0) run is never tiered against a High Power one.
 

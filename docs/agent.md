@@ -411,7 +411,8 @@ those runs (CPU %, RSS). Both accept `hours` (and `/api/benchmarks` also
 One row per complete bench run of ANY type (`standard`, `agentic`,
 `burst`, `code`, `language`, `instruct`, `thinking-ablation`), newest
 first, WITHOUT payloads. `score_primary` is only comparable within one
-`score_label` — treat the label as part of the value. `gates_failed > 0`
+`series` (model, score label, schema and dataset versions) — treat it as
+part of the value. `gates_failed > 0`
 means the run tripped quality gates; do not quote its score without
 that caveat.
 

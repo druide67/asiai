@@ -29,7 +29,7 @@ def test_collect_reports_offline_brew_upgrade():
     with (
         mock.patch.object(versions_cli, "load_specs", return_value=specs),
         mock.patch.object(versions_cli, "provider_keys", return_value=set()),
-        mock.patch.object(versions_cli, "running_versions", return_value={"llamacpp": "8180"}),
+        mock.patch.object(versions_cli, "running_engines", return_value={"llamacpp": ("8180", "")}),
         mock.patch.object(versions_cli, "installed_version", return_value="8180"),
         mock.patch.object(versions_cli, "brew_outdated", return_value={"llama.cpp": "8200"}),
     ):
@@ -59,7 +59,7 @@ def test_collect_reports_running_stale(monkeypatch):
     with (
         mock.patch.object(versions_cli, "load_specs", return_value={"llamacpp": spec}),
         mock.patch.object(versions_cli, "provider_keys", return_value=set()),
-        mock.patch.object(versions_cli, "running_versions", return_value={"llamacpp": "8180"}),
+        mock.patch.object(versions_cli, "running_engines", return_value={"llamacpp": ("8180", "")}),
         mock.patch.object(versions_cli, "installed_version", return_value="8200"),
         mock.patch.object(versions_cli, "brew_outdated", return_value={}),
     ):
@@ -101,7 +101,7 @@ def test_collect_reports_engine_filter():
     with (
         mock.patch.object(versions_cli, "load_specs", return_value=specs),
         mock.patch.object(versions_cli, "provider_keys", return_value=set()),
-        mock.patch.object(versions_cli, "running_versions", return_value={}),
+        mock.patch.object(versions_cli, "running_engines", return_value={}),
         mock.patch.object(versions_cli, "installed_version", return_value=None),
         mock.patch.object(versions_cli, "brew_outdated", return_value={}),
     ):
@@ -124,7 +124,7 @@ def test_collect_reports_check_upstream_routes_pip(monkeypatch):
     with (
         mock.patch.object(versions_cli, "load_specs", return_value={"vmlx": spec}),
         mock.patch.object(versions_cli, "provider_keys", return_value=set()),
-        mock.patch.object(versions_cli, "running_versions", return_value={}),
+        mock.patch.object(versions_cli, "running_engines", return_value={}),
         mock.patch.object(versions_cli, "installed_version", return_value="0.3.0"),
         mock.patch.object(versions_cli, "brew_outdated", return_value={}),
         mock.patch.object(versions_cli, "fetch_all", return_value={"vmlx": "0.4.0"}) as fetch,
@@ -153,7 +153,9 @@ def test_collect_reports_no_upstream_skips_network():
     with (
         mock.patch.object(versions_cli, "load_specs", return_value={"lmstudio": spec}),
         mock.patch.object(versions_cli, "provider_keys", return_value=set()),
-        mock.patch.object(versions_cli, "running_versions", return_value={"lmstudio": "0.4.14"}),
+        mock.patch.object(
+            versions_cli, "running_engines", return_value={"lmstudio": ("0.4.14", "")}
+        ),
         mock.patch.object(versions_cli, "installed_version", return_value="0.4.14"),
         mock.patch.object(versions_cli, "brew_outdated", return_value={}),
         mock.patch.object(versions_cli, "fetch_all") as fetch,
@@ -225,3 +227,65 @@ def test_versions_command_registered_in_dispatch():
     ):
         rc = cli.main(["versions"])
     assert rc == 0
+
+
+# --- served build string against an installed release number -----------------
+
+
+def _llamacpp_spec():
+    return mock.Mock(
+        engine_name="llamacpp",
+        display="llama.cpp",
+        brew_formula="llama.cpp",
+        brew_cask=None,
+        pip_package=None,
+        github_repo=None,
+        no_upstream=False,
+        version_scheme="llamacpp_build",
+        changelog_url=lambda: None,
+    )
+
+
+def _collect_llamacpp(process_version):
+    served = {"llamacpp": ("b1-b019be0", "http://localhost:8080")}
+    with (
+        mock.patch.object(versions_cli, "load_specs", return_value={"llamacpp": _llamacpp_spec()}),
+        mock.patch.object(versions_cli, "provider_keys", return_value=set()),
+        mock.patch.object(versions_cli, "running_engines", return_value=served),
+        mock.patch.object(versions_cli, "installed_version", return_value="1.0.0"),
+        mock.patch.object(versions_cli, "brew_outdated", return_value={}),
+        mock.patch.object(versions_cli, "process_version", return_value=process_version) as pv,
+    ):
+        reports = versions_cli.collect_reports()
+    assert pv.call_args.args[0] == "http://localhost:8080"
+    return reports[0]
+
+
+def test_collect_reports_stale_process_behind_a_build_string():
+    r = _collect_llamacpp("0.7.0")
+    assert r.running_process == "0.7.0"
+    assert r.status == VersionStatus.RUNNING_STALE
+
+
+def test_collect_reports_process_on_installed_version_is_up_to_date():
+    r = _collect_llamacpp("1.0.0")
+    assert r.status == VersionStatus.UP_TO_DATE
+    assert r.notes == ""
+
+
+def test_collect_reports_unreadable_process_is_unknown_with_a_note(capsys):
+    from asiai.display.cli_renderer import render_versions
+
+    r = _collect_llamacpp(None)
+    assert r.status == VersionStatus.UNKNOWN
+    render_versions([r])
+    out = capsys.readouterr().out
+    assert "llama.cpp: running process not verified against installed version" in out
+    assert "up-to-date" not in out
+
+
+def test_render_versions_prints_no_note_for_a_verified_row(capsys):
+    from asiai.display.cli_renderer import render_versions
+
+    render_versions([_collect_llamacpp("1.0.0")])
+    assert "not verified" not in capsys.readouterr().out

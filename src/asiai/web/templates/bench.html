@@ -443,6 +443,17 @@
                             <span>API key is read from the server env (<code>ASIAI_JUDGE_API_KEY</code>) &mdash; never sent from this form. Web judges must target loopback.</span>
                         </div>
                     </div>
+                    <div class="bn-adv-col mode-group" data-modes="code instruct thinking-ablation" style="display: none;">
+                        <span class="bn-label">Output budget &middot; optional</span>
+                        <input type="number" name="mode_max_tokens" class="bn-input" min="1"
+                               placeholder="max tokens per turn — blank = built-in budgets">
+                        <div class="bn-note">raise it for a reasoning model &middot; runs with different budgets are not comparable</div>
+                        <label class="bn-switch mode-group" data-modes="instruct" style="display: none;">
+                            <input type="checkbox" name="instruct_keep_text">
+                            <span class="bn-switch-track"></span>
+                            <span class="bn-switch-label">Keep judged text in the result</span>
+                        </label>
+                    </div>
                     <div class="bn-adv-col">
                         <span class="bn-label">Sampling params</span>
                         <div class="bn-presets" id="mode-presets">

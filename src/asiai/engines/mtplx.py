@@ -9,8 +9,8 @@ exposes an OpenAI-compatible API and is installable via
 from __future__ import annotations
 
 import logging
-import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.openai_compat import OpenAICompatEngine
 
 logger = logging.getLogger("asiai.engines.mtplx")
@@ -28,38 +28,22 @@ class MtplxEngine(OpenAICompatEngine):
         return "mtplx"
 
     def version(self) -> str:
-        """Version of the MTPLX process serving requests, from
-        ``/health.mlx_runtime.path``; falls back to the keg version with a warning.
-        """
+        """Version of the MTPLX process serving requests: the package in the
+        virtualenv or keg it runs from, else the ``venv-X.Y.Z`` directory named
+        by ``/health.mlx_runtime.path``. Never the installed formula."""
         import re
 
         from asiai.engines.detect import http_get_json
 
+        running = running_engine_version(self.base_url, ("mtplx",), ("mtplx",))
+        if running:
+            return running
         try:
             data, _ = http_get_json(f"{self.base_url}/health", **self._http_kwargs())
             path = ((data or {}).get("mlx_runtime") or {}).get("path") or ""
             m = re.search(r"/venv-(\d+(?:\.\d+)+)/", path)
             if m:
                 return m.group(1)
-        except Exception:
-            pass
-        try:
-            out = subprocess.run(
-                ["brew", "list", "--versions", "mtplx"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            ).stdout.strip()
-            # Output: "mtplx 2.0.2" or empty if not installed
-            if out:
-                parts = out.split()
-                if len(parts) >= 2:
-                    logger.warning(
-                        "MTPLX version %s read from the Homebrew keg, not from the "
-                        "serving process (/health has no mlx_runtime.path)",
-                        parts[-1],
-                    )
-                    return parts[-1]
         except Exception:
             pass
         return ""

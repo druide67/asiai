@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.detect import http_get_json
 from asiai.engines.openai_compat import OpenAICompatEngine
 
@@ -28,28 +28,17 @@ class LlamaCppEngine(OpenAICompatEngine):
         return "llamacpp"
 
     def version(self) -> str:
-        """Return llama.cpp version via /props or brew."""
-        # Try /props endpoint first (has build_info)
+        """Version of the llama.cpp server answering, from ``/props`` then from
+        its process. Never the installed formula: the server measured may be
+        another build."""
         data, _ = http_get_json(f"{self.base_url}/props", **self._http_kwargs())
         if data and isinstance(data, dict):
-            build_info = data.get("build_info", {})
-            if isinstance(build_info, dict) and "version" in build_info:
-                return build_info["version"]
-        # Fallback: brew
-        try:
-            out = subprocess.run(
-                ["brew", "list", "--versions", "llama.cpp"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            ).stdout.strip()
-            if out:
-                parts = out.split()
-                if len(parts) >= 2:
-                    return parts[-1]
-        except Exception:
-            pass
-        return ""
+            build_info = data.get("build_info")
+            if isinstance(build_info, dict) and build_info.get("version"):
+                return str(build_info["version"])
+            if isinstance(build_info, str) and build_info.strip():
+                return build_info.strip()
+        return running_engine_version(self.base_url, ("llama.cpp",))
 
     def is_reachable(self) -> bool:
         """Check /health endpoint (unique to llama.cpp)."""

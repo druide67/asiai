@@ -71,6 +71,7 @@ from asiai.benchmark.output_gates import (
     truncate_text,
 )
 from asiai.collectors.system import collect_run_metadata
+from asiai.engines.base import reasoning_delta
 
 SCHEMA_VERSION = "code-v1"
 
@@ -182,7 +183,7 @@ def _cached_tokens(usage: dict[str, Any]) -> int | None:
 def _parse_nonstream_choice(choice: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]]]:
     msg = choice.get("message", {}) or {}
     text = msg.get("content") or ""
-    reasoning = (msg.get("reasoning_content") or "") + (msg.get("reasoning") or "")
+    reasoning = reasoning_delta(msg)
     acc: dict[int, ToolCall] = {}
     for i, raw_tc in enumerate(msg.get("tool_calls") or []):
         fn = raw_tc.get("function") or {}
@@ -192,6 +193,28 @@ def _parse_nonstream_choice(choice: dict[str, Any]) -> tuple[str, str, list[dict
     return text, reasoning, _finalize_tool_calls(acc)
 
 
+# Generic per-turn output budget; ``--max-tokens`` replaces it. Budgets a
+# scenario declares on purpose (per-turn overrides, thinking probes) are kept.
+DEFAULT_MAX_TOKENS = 1024
+
+
+def resolve_max_tokens(max_tokens: int | None) -> int:
+    """The effective generic per-turn budget: the caller's, else the default."""
+    if max_tokens is None:
+        return DEFAULT_MAX_TOKENS
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+        raise ValueError(f"max_tokens must be an integer >= 1, got {max_tokens!r}")
+    return max_tokens
+
+
+def sent_max_tokens(budget: int | None, extra_body: dict[str, Any] | None) -> Any:
+    """The generic budget requests carry: ``chat`` lets a ``max_tokens`` key of
+    ``extra_body`` replace ``budget``."""
+    if extra_body and "max_tokens" in extra_body:
+        return extra_body["max_tokens"]
+    return budget
+
+
 def chat(
     base_url: str,
     model: str,
@@ -199,7 +222,7 @@ def chat(
     *,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
-    max_tokens: int = 1024,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     temperature: float = 0.0,
     extra_body: dict[str, Any] | None = None,
     api_key: str | None = None,
@@ -362,9 +385,7 @@ def _chat_stream(req: urllib.request.Request, timeout: int, result: ChatResult) 
                     result.finish_reason = choice["finish_reason"]
                 delta = choice.get("delta", {}) or {}
                 text_content = delta.get("content") or ""
-                reasoning_chunk = (delta.get("reasoning_content") or "") + (
-                    delta.get("reasoning") or ""
-                )
+                reasoning_chunk = reasoning_delta(delta)
                 if text_content:
                     content_parts.append(text_content)
                 if reasoning_chunk:
@@ -427,6 +448,22 @@ def _continue_messages(res: ChatResult, tool_result: str) -> list[dict[str, Any]
     return msgs
 
 
+def history_replayable(res: ChatResult) -> bool:
+    """False when a tool call of ``res`` cannot be sent back as history.
+
+    Arguments that are not a JSON object (typically cut by the length limit)
+    make strict servers reject every later request of the conversation, so
+    the caller stops the conversation instead of replaying them.
+    """
+    for tc in res.tool_calls or []:
+        try:
+            if not isinstance(json.loads(tc.get("arguments_raw") or "{}"), dict):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 def _thinking_extra(base: dict[str, Any] | None, enable: bool) -> dict[str, Any]:
     """Merge ``chat_template_kwargs.enable_thinking`` into the user extra_body."""
     eb = dict(base or {})
@@ -456,8 +493,10 @@ def _run_toolcall_suite(
     edit_indices: list[int] = TOOLCALL_EDIT_TURNS,
     system: str = TOOLCALL_SYSTEM,
     label: str = "tool-call",
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     per_turn: list[dict[str, Any]] = []
+    not_run: list[dict[str, int]] = []
     for rep in range(repeats):
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for idx, turn in enumerate(turns):
@@ -467,10 +506,10 @@ def _run_toolcall_suite(
                 model,
                 messages,
                 tools=TOOLS,
-                # A turn that demands a large file needs a budget to match: with
-                # the flat 1024 the model runs out mid-argument and the turn
+                # A turn that demands a large file declares its own budget: with
+                # the generic one the model runs out mid-argument and the turn
                 # scores as truncation, hiding whatever the real defect was.
-                max_tokens=turn.get("max_tokens", 1024),
+                max_tokens=turn.get("max_tokens", max_tokens),
                 extra_body=extra_body,
                 api_key=api_key,
                 timeout=timeout,
@@ -487,13 +526,23 @@ def _run_toolcall_suite(
                 }
             )
             per_turn.append(score)
-            messages.extend(_continue_messages(res, turn["tool_result"]))
             if on_progress:
                 on_progress(
                     f"  [{label} r{rep + 1} t{idx + 1}/{len(turns)}] "
                     f"{turn['expected_tool']} clean={_turn_clean(score)}"
                 )
-    return _summarize_toolcall(per_turn, edit_indices)
+            if not history_replayable(res):
+                # The turn is scored; the rest of the conversation is not played.
+                skipped = range(idx + 1, len(turns))
+                not_run.extend({"repeat": rep, "turn": i} for i in skipped)
+                if on_progress and skipped:
+                    on_progress(
+                        f"  [{label} r{rep + 1}] unusable tool-call arguments: "
+                        f"{len(skipped)} turns not run"
+                    )
+                break
+            messages.extend(_continue_messages(res, turn["tool_result"]))
+    return _summarize_toolcall(per_turn, edit_indices, not_run)
 
 
 def _turn_clean(s: dict[str, Any]) -> bool:
@@ -507,12 +556,17 @@ def _turn_clean(s: dict[str, Any]) -> bool:
 
 
 def _summarize_toolcall(
-    per_turn: list[dict[str, Any]], edit_indices: list[int] = TOOLCALL_EDIT_TURNS
+    per_turn: list[dict[str, Any]],
+    edit_indices: list[int] = TOOLCALL_EDIT_TURNS,
+    not_run: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
+    """Aggregate the scored turns; turns that were not run enter no percentage."""
     n = len(per_turn)
     edits = [s for s in per_turn if s["turn"] in edit_indices]
     return {
         "turns_scored": n,
+        "turns_not_run": len(not_run or []),
+        "count_request_errors": sum(1 for s in per_turn if s.get("error")),
         "pct_emitted": _pct([s["emitted_tool_call"] for s in per_turn]),
         "pct_json_valid": _pct([s["json_valid"] for s in per_turn]),
         "pct_non_truncated": _pct([s["non_truncated"] for s in per_turn]),
@@ -524,6 +578,7 @@ def _summarize_toolcall(
         "edit_turns_pct_clean": _pct([_turn_clean(s) for s in edits]),
         "edit_turns_empty_object_bug": sum(1 for s in edits if s["empty_object_bug"]),
         "substitutions": _substitutions(per_turn),
+        "not_run": list(not_run or []),
         "per_turn": per_turn,
     }
 
@@ -557,61 +612,82 @@ def _run_recovery_suite(
     timeout: int,
     on_progress: Any,
     api_key: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
+    not_run = 0
+    sent: list[ChatResult] = []
     for rep in range(repeats):
-        messages: list[dict[str, Any]] = [{"role": "system", "content": RECOVERY_SYSTEM}]
-        for turn in RECOVERY_CONTEXT_TURNS:
-            messages.append({"role": "user", "content": turn["user"]})
-            res = chat(
-                base_url,
-                model,
-                messages,
-                tools=TOOLS,
-                max_tokens=1024,
-                extra_body=extra_body,
-                api_key=api_key,
-                timeout=timeout,
-            )
-            messages.extend(_continue_messages(res, turn["tool_result"]))
-        # Trigger turn → run_tests, then return a synthetic tool ERROR.
-        messages.append({"role": "user", "content": RECOVERY_TRIGGER_TURN["user"]})
-        trig = chat(
+        observed = _play_recovery_episode(
             base_url,
             model,
-            messages,
+            sent=sent,
             tools=TOOLS,
-            max_tokens=1024,
+            max_tokens=max_tokens,
             extra_body=extra_body,
             api_key=api_key,
             timeout=timeout,
         )
-        messages.extend(_continue_messages(trig, RECOVERY_TOOL_ERROR))
-        messages.append({"role": "user", "content": RECOVERY_FIX_PROMPT})
-        observed: list[ChatResult] = []
-        for _ in range(RECOVERY_OBSERVE_TURNS):
-            r = chat(
-                base_url,
-                model,
-                messages,
-                tools=TOOLS,
-                max_tokens=1024,
-                extra_body=extra_body,
-                api_key=api_key,
-                timeout=timeout,
-            )
-            observed.append(r)
-            messages.extend(_continue_messages(r, "OK: applied."))
-            tcs = r.tool_calls or []
-            if tcs and tcs[0].get("name") in _CORRECTIVE_TOOLS and not tcs[0].get("parse_error"):
-                break
+        if observed is None:
+            not_run += 1
+            if on_progress:
+                on_progress(f"  [recovery r{rep + 1}] unusable tool-call arguments: not run")
+            continue
         results.append(_score_recovery(observed))
         if on_progress:
             on_progress(
                 f"  [recovery r{rep + 1}] recovered={results[-1]['recovered']} "
                 f"looped={results[-1]['looped']}"
             )
-    return _summarize_recovery(results)
+    return {
+        **_summarize_recovery(results, not_run),
+        "requests": len(sent),
+        "count_request_errors": sum(1 for r in sent if r.error is not None),
+    }
+
+
+def _play_recovery_episode(
+    base_url: str, model: str, sent: list[ChatResult] | None = None, **chat_kwargs: Any
+) -> list[ChatResult] | None:
+    """Play one episode → the observed turns, or None when it had to stop.
+
+    An episode stops when a tool call that later requests would replay is not
+    usable as history; it then has no verdict and is not scored. Every answer
+    received, scored or not, is appended to ``sent``.
+    """
+
+    def ask(msgs: list[dict[str, Any]]) -> ChatResult:
+        answer = chat(base_url, model, msgs, **chat_kwargs)
+        if sent is not None:
+            sent.append(answer)
+        return answer
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": RECOVERY_SYSTEM}]
+    for turn in RECOVERY_CONTEXT_TURNS:
+        messages.append({"role": "user", "content": turn["user"]})
+        res = ask(messages)
+        if not history_replayable(res):
+            return None
+        messages.extend(_continue_messages(res, turn["tool_result"]))
+    # Trigger turn → run_tests, then return a synthetic tool ERROR.
+    messages.append({"role": "user", "content": RECOVERY_TRIGGER_TURN["user"]})
+    trig = ask(messages)
+    if not history_replayable(trig):
+        return None
+    messages.extend(_continue_messages(trig, RECOVERY_TOOL_ERROR))
+    messages.append({"role": "user", "content": RECOVERY_FIX_PROMPT})
+    observed: list[ChatResult] = []
+    for i in range(RECOVERY_OBSERVE_TURNS):
+        r = ask(messages)
+        observed.append(r)
+        if not history_replayable(r):
+            # Nothing follows the last observed turn: that episode is complete.
+            return observed if i == RECOVERY_OBSERVE_TURNS - 1 else None
+        messages.extend(_continue_messages(r, "OK: applied."))
+        tcs = r.tool_calls or []
+        if tcs and tcs[0].get("name") in _CORRECTIVE_TOOLS and not tcs[0].get("parse_error"):
+            break
+    return observed
 
 
 def _score_recovery(observed: list[ChatResult]) -> dict[str, Any]:
@@ -628,10 +704,11 @@ def _score_recovery(observed: list[ChatResult]) -> dict[str, Any]:
     }
 
 
-def _summarize_recovery(results: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarize_recovery(results: list[dict[str, Any]], not_run: int = 0) -> dict[str, Any]:
     recovered_turns = [r["turns_to_recover"] for r in results if r["turns_to_recover"]]
     return {
         "episodes": len(results),
+        "episodes_not_run": not_run,
         "pct_recovered": _pct([r["recovered"] for r in results]),
         "pct_looped": _pct([r["looped"] for r in results]),
         "pct_repeated_failing_call": _pct([r["repeated_failing_call"] for r in results]),
@@ -700,6 +777,8 @@ def _run_thinking_suite(
     for pr in probe_results:
         by_check[pr["check"]].append(pr["passed"])
     return {
+        "requests": len(probe_results),
+        "count_request_errors": sum(1 for p in probe_results if p["error"]),
         "pct_no_think_leak": _pct(by_check.get("no_think_leak", [])),
         "pct_nonempty_short_budget": _pct(by_check.get("nonempty_short_budget", [])),
         "pct_thinking_off_honoured": _pct(by_check.get("thinking_off_honoured", [])),
@@ -851,7 +930,12 @@ def _run_coding_judged(
         else:
             entry["judge"] = {"skipped": "no --judge-url (transcript captured for offline judging)"}
         task_results.append(entry)
-    return {"tasks": task_results}
+    turns = [t for entry in task_results for t in entry["transcript"]]
+    return {
+        "requests": len(turns),
+        "count_request_errors": sum(1 for t in turns if t["error"]),
+        "tasks": task_results,
+    }
 
 
 # --- Orchestrator -------------------------------------------------------------
@@ -874,6 +958,7 @@ def run_code_eval(
     include_host: bool = False,
     engine_version: str = "",
     on_progress: Any = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run the requested dev-quality suites against ``base_url`` → ``code-v1`` dict.
 
@@ -887,7 +972,12 @@ def run_code_eval(
     judging). ``repeats`` repeats the deterministic suites for variance.
     ``api_key`` (from the engine config's ``api_key_file``) authenticates every
     request to the target; it is never persisted in the result dict.
+    ``max_tokens`` replaces the generic per-turn output budget of the tool-call
+    and recovery suites; a turn that declares its own budget, the thinking
+    probes and the coding suites keep theirs. The budget sent is recorded as
+    ``max_tokens_default``: a ``max_tokens`` key of ``extra_body`` wins.
     """
+    budget = resolve_max_tokens(max_tokens)
     started = int(time.time())
     code_results: dict[str, Any] = {}
     requested = [s for s in suites if s in ALL_SUITES]
@@ -901,6 +991,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
     if "tool-call-stress" in requested:
         code_results["tool_call_stress"] = _run_toolcall_suite(
@@ -911,6 +1002,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
             turns=STRESS_TOOLCALL_TURNS,
             edit_indices=STRESS_EDIT_TURNS,
             system=STRESS_TOOLCALL_SYSTEM,
@@ -925,6 +1017,7 @@ def run_code_eval(
             timeout=timeout,
             on_progress=on_progress,
             api_key=api_key,
+            max_tokens=budget,
         )
     if "thinking" in requested:
         code_results["thinking"] = _run_thinking_suite(
@@ -974,6 +1067,7 @@ def run_code_eval(
         "suites": requested,
         "repeats": max(1, repeats),
         "extra_body": extra_body or {},
+        "max_tokens_default": sent_max_tokens(budget, extra_body),
         "code_results": code_results,
     }
     out.update(
@@ -989,10 +1083,13 @@ def run_code_eval(
 
 __all__ = [
     "ALL_SUITES",
+    "DEFAULT_MAX_TOKENS",
     "DEFAULT_SUITES",
     "SCHEMA_VERSION",
     "ChatResult",
     "ToolCall",
     "chat",
+    "history_replayable",
     "run_code_eval",
+    "sent_max_tokens",
 ]

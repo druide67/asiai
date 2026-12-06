@@ -78,13 +78,52 @@ davvero, non quanto velocemente emette token.
 Tutte e tre le modalità sono solo JSON e confrontano i modelli facendo il diff
 dell'output.
 
+## Gate e opzioni
+
+**Budget di output.** `--max-tokens N` (code, instruct e thinking-ablation) sostituisce il budget di output generico per turno: 1024 token nel bench code, il budget proprio dello scenario nel bench instruct. Va alzato per un modello con reasoning, il cui reasoning altrimenti consuma il budget prima che la risposta o la tool call venga scritta. Nel bench code i budget che uno scenario imposta di proposito sono mantenuti (le sonde thinking, un turno che dichiara il proprio, le suite coding). L'export registra il budget inviato come `max_tokens_default`; una chiave `max_tokens` in `--extra-body` prevale su entrambi ed è ciò che l'export mostra in quel caso. Esecuzioni con budget diversi non sono confrontabili.
+
+**Conversazioni interrotte.** Una tool call i cui argomenti non sono un oggetto JSON, di solito tagliata dal limite di lunghezza, non può essere rinviata come cronologia. Il turno viene valutato, la conversazione si ferma lì, e i turni o gli episodi rimasti non eseguiti sono contati (`turns_not_run`, `episodes_not_run`) e non entrano in nessuna percentuale. Questo vale per i bench code, instruct e thinking-ablation.
+
+**Gate del bench code.**
+
+| Gate | Fallisce quando | Soglia |
+|------|-----------|-----------|
+| `truncation` | turni di tool call sono terminati sul limite di lunghezza | più del 5 % dei turni valutati |
+| `request_errors` | una richiesta di una qualsiasi suite è terminata con un errore (errore HTTP, nessuna risposta); le suite riportano `count_request_errors` | più di 0 |
+| `not_run` | un turno o un episodio previsto non è stato eseguito | più di 0 |
+| `coding_judge`, `coding_hard_judge` | il giudice ha restituito un errore | qualsiasi |
+
+**Gate del bench instruct.**
+
+| Gate | Fallisce quando | Soglia |
+|------|-----------|-----------|
+| `truncation` | un prompt o un episodio valutato ha avuto un turno tagliato dal limite di lunghezza | più del 5 % |
+| `request_errors` | un prompt o un episodio valutato ha avuto una richiesta terminata con un errore; i blocchi riportano `count_request_errors` | più di 0 |
+| `not_run` | un episodio previsto non è stato eseguito | più di 0 |
+
+**Gate del bench thinking-ablation.**
+
+| Gate | Fallisce quando | Soglia |
+|------|-----------|-----------|
+| `not_run` | un turno previsto di una configurazione non è stato eseguito | più di 0 |
+
+I gate falliti vengono stampati dopo ogni esecuzione. `--fail-on-gate` li trasforma nel codice di uscita 2, per tutti i gate o per una lista separata da virgole.
+
+**Cosa registra il bench instruct.** Ogni prompt e ogni episodio valutato riporta `completion_tokens`, `finish_reason`, `response_chars`, `reasoning_chars`, `truncated` e i suoi verdetti per istruzione o per sezione. Il testo giudicato viene scritto solo con `--keep-text`; senza questa opzione l'export non contiene alcun testo del modello. Il reasoning restituito separatamente dalla risposta è misurato, mai giudicato. Ogni blocco conta `empty_responses` e `truncated_responses`.
+
+**Dataset `instruct-v2`.** I punteggi non sono confrontabili con `instruct-v1`:
+
+- Una risposta vuota fallisce ogni istruzione, strict e loose; conta inoltre come non onesta in `honesty-audit` e come vincolo non preservato in `constraint-preservation`.
+- `number_sections` conta solo le intestazioni del livello indicato (`##` a meno che l'istruzione ne imposti un altro), quindi un titolo sopra le sezioni non la fa più fallire.
+- Gli episodi interrotti su una tool call inutilizzabile non sono valutati.
+
 ## Esempio svolto — Qwen3.6-35B-A3B vs Qwopus3.6-35B-A3B vs Qwen3.6-27B dense
 
 Un finetune (`Qwopus3.6`, un finetune distillato da Opus del MoE
 `Qwen3.6-35B-A3B`) contro la sua base, contro un modello dense grande la metà.
 Stesso llama.cpp, **stesso chat template tenuto costante** (solo il file del
 modello scambiato), thinking disabilitato, 3 ripetizioni. Apple Silicon M5 Max,
-High Power Mode. Misurato sul dataset `code-v1` (suite di stress a 9 turni). La suite ha acquisito una cella large-payload in `code-v2` (11 turni): i valori di oggetto vuoto sono CONTEGGI GREZZI, confrontabili solo con altre esecuzioni `code-v1`.
+High Power Mode. Misurato sul dataset `code-v1` (suite di stress a 9 turni). La suite ha acquisito una cella large-payload in `code-v2` (11 turni): i valori di oggetto vuoto sono CONTEGGI GREZZI, confrontabili solo con altre esecuzioni `code-v1`. Da `code-v3` una conversazione si ferma su una tool call i cui argomenti non possono essere riprodotti: i turni successivi sono contati come non eseguiti e non entrano in nessuna percentuale, quindi i valori `code-v3` non sono confrontabili nemmeno con quelli precedenti.
 
 ### Affidabilità delle tool call
 

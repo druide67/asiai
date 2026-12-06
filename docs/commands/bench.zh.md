@@ -148,6 +148,8 @@ asiai bench --quick --card --share    # 快速测试 + 卡片 + 分享
 
 SVG 保存到 `~/.local/share/asiai/cards/`。配合 `--share` 还会从 API 下载 PNG。
 
+MCP 工具 `run_benchmark` 配合 `card: true` 绘制的是另一种卡片。其功耗标签给出所标明供电轨上的 tok/s/W，只有当两个引擎都基于 SoC 功率测量时，才会为较优的引擎高亮能效标签。
+
 ## 社区分享
 
 匿名分享你的结果：

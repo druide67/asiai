@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 
+from asiai.collectors.system import running_engine_version
 from asiai.engines.openai_compat import OpenAICompatEngine
 
 logger = logging.getLogger("asiai.engines.rapidmlx")
@@ -39,7 +40,10 @@ class RapidMlxEngine(OpenAICompatEngine):
         return "rapidmlx"
 
     def version(self) -> str:
-        """Return Rapid-MLX version via ``rapid-mlx --version``."""
+        """Version of the serving process, else ``rapid-mlx --version``."""
+        running = running_engine_version(self.base_url, ("rapid-mlx",), ("rapid_mlx",))
+        if running:
+            return running
         bin_path = shutil.which("rapid-mlx")
         if not bin_path:
             # Fall back to common brew install paths (shutil.which returns
