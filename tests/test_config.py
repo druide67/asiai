@@ -11,6 +11,7 @@ import pytest
 from asiai.engines.config import (
     STALE_THRESHOLD_SECONDS,
     get_known_urls,
+    get_manual_engine_name,
     load_config,
     prune_stale,
     remove_engine,
@@ -133,6 +134,42 @@ class TestUpsertEngine:
         upsert_engine("http://localhost:11434", "ollama", "0.18.0", source="auto")
         config = load_config()
         assert config["engines"][0]["source"] == "manual"
+        assert config["engines"][0]["version"] == "0.18.0"
+
+    def test_auto_does_not_override_manual_custom_engine_name(self):
+        upsert_engine("http://localhost:13305", "lemonade", source="manual", label="llamacpp")
+        upsert_engine("http://localhost:13305", "ollama", "0.16.1", source="auto")
+        config = load_config()
+        assert len(config["engines"]) == 1
+        entry = config["engines"][0]
+        assert entry["engine"] == "lemonade"
+        assert entry["source"] == "manual"
+        assert entry["label"] == "llamacpp"
+        assert entry["version"] == "0.16.1"
+
+    def test_manual_update_can_rename_manual_engine(self):
+        upsert_engine("http://localhost:13305", "lemonade", source="manual")
+        upsert_engine("http://localhost:13305", "lemonade-v2", source="manual")
+        config = load_config()
+        assert len(config["engines"]) == 1
+        assert config["engines"][0]["engine"] == "lemonade-v2"
+        assert config["engines"][0]["source"] == "manual"
+
+    def test_auto_update_can_change_auto_engine_name(self):
+        upsert_engine("http://localhost:8080", "mlxlm", "", source="auto")
+        upsert_engine("http://localhost:8080", "llamacpp", "b5000", source="auto")
+        config = load_config()
+        assert len(config["engines"]) == 1
+        assert config["engines"][0]["engine"] == "llamacpp"
+        assert config["engines"][0]["source"] == "auto"
+
+    def test_get_manual_engine_name(self):
+        upsert_engine("http://localhost:13305", "lemonade", source="manual")
+        upsert_engine("http://localhost:11434", "ollama", "0.17.7", source="auto")
+        assert get_manual_engine_name("http://localhost:13305") == "lemonade"
+        assert get_manual_engine_name("http://localhost:13305/") == "lemonade"
+        assert get_manual_engine_name("http://localhost:11434") == ""
+        assert get_manual_engine_name("http://localhost:9999") == ""
 
     def test_upgrades_auto_to_manual(self):
         upsert_engine("http://localhost:11434", "ollama", "0.17.7", source="auto")
