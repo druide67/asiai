@@ -102,13 +102,17 @@ def upsert_engine(
         config = load_config()
         now = int(time.time())
 
+        norm_url = url.rstrip("/")
         for entry in config["engines"]:
-            if entry["url"] == url:
-                entry["engine"] = engine
-                entry["version"] = version
+            if str(entry.get("url", "")).rstrip("/") == norm_url:
+                is_manual_override = entry.get("source") == "manual" and source != "manual"
+                if not is_manual_override:
+                    entry["engine"] = engine
+                if version or not is_manual_override:
+                    entry["version"] = version
                 entry["last_seen"] = now
                 # Don't downgrade manual to auto
-                if source == "manual" or entry.get("source") != "manual":
+                if not is_manual_override:
                     entry["source"] = source
                 if label:
                     entry["label"] = label
@@ -129,6 +133,25 @@ def upsert_engine(
             new_entry["api_key_file"] = api_key_file
         config["engines"].append(new_entry)
         save_config(config)
+
+
+def get_manual_engine_name(url: str) -> str:
+    """Return the user-configured engine name for a manual entry, or ``""``.
+
+    Exact URL match (modulo trailing slash). Only entries with
+    ``source == "manual"`` return a name so auto-discovered entries continue
+    to follow live detection.
+    """
+    norm_url = url.rstrip("/")
+    config = load_config()
+    for entry in config["engines"]:
+        if (
+            isinstance(entry, dict)
+            and entry.get("source") == "manual"
+            and str(entry.get("url", "")).rstrip("/") == norm_url
+        ):
+            return str(entry.get("engine") or "")
+    return ""
 
 
 def get_api_key_file(url: str) -> str:

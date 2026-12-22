@@ -68,12 +68,31 @@ class InferenceEngine(ABC):
     Each engine (Ollama, LM Studio, mlx-lm, etc.) implements this interface.
     """
 
-    def __init__(self, base_url: str, api_key: str = "") -> None:
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        name_attr = cls.__dict__.get("name")
+        if isinstance(name_attr, property) and name_attr.fget is not None:
+            orig_fget = name_attr.fget
+
+            @property
+            def _name_with_override(self: InferenceEngine) -> str:
+                custom = getattr(self, "_custom_name", "")
+                if custom:
+                    return custom
+                return orig_fget(self)
+
+            cls.name = _name_with_override  # type: ignore[method-assign]
+
+    def __init__(self, base_url: str, api_key: str = "", custom_name: str = "") -> None:
         self.base_url = base_url.rstrip("/")
         # Optional per-engine API key (resolved from the user's api_key_file
         # config). Bound to THIS engine's base_url: it must never be attached
         # to a request targeting any other host. Never log it.
         self.api_key = api_key
+        # Optional user-supplied name from a manual config entry (e.g.
+        # ``asiai config add lemonade http://localhost:13305``). When set,
+        # ``self.name`` reports it instead of the auto-detected adapter name.
+        self._custom_name = custom_name
 
     def auth_headers(self) -> dict[str, str]:
         """Authorization header for this engine's API key ({} when none).

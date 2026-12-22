@@ -86,3 +86,104 @@ class TestCliConfigReset:
         assert ret == 0
         assert "reset" in capsys.readouterr().out.lower()
         assert len(load_config()["engines"]) == 0
+
+
+class TestManualCustomEngineNamePreserved:
+    """Regression tests for issue #103: manual custom engine names survive polling."""
+
+    def test_discover_engines_preserves_custom_manual_name(self, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        from asiai.cli import _discover_engines
+        from asiai.engines.ollama import OllamaEngine
+
+        config_dir = str(tmp_path / "asiai")
+        config_path = os.path.join(config_dir, "engines.json")
+        monkeypatch.setattr("asiai.engines.config.CONFIG_DIR", config_dir)
+        monkeypatch.setattr("asiai.engines.config.CONFIG_PATH", config_path)
+
+        upsert_engine("http://localhost:13305", "lemonade", source="manual", label="llamacpp")
+
+        def mock_detect(url):
+            if url == "http://localhost:13305":
+                return "ollama", "0.16.1"
+            return "unknown", ""
+
+        with (
+            patch("asiai.engines.detect.detect_engine_type", side_effect=mock_detect),
+            patch("asiai.engines.detect.discover_via_processes", return_value=[]),
+        ):
+            engines = _discover_engines()
+
+        assert len(engines) == 1
+        assert isinstance(engines[0], OllamaEngine)
+        assert engines[0].name == "lemonade"
+        assert engines[0].base_url == "http://localhost:13305"
+
+        # Persistent config must also keep the manual name
+        config = load_config()
+        assert config["engines"][0]["engine"] == "lemonade"
+        assert config["engines"][0]["source"] == "manual"
+
+    def test_discover_engines_respects_known_manual_engine_type(self, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        from asiai.cli import _discover_engines
+        from asiai.engines.llamacpp import LlamaCppEngine
+
+        config_dir = str(tmp_path / "asiai")
+        config_path = os.path.join(config_dir, "engines.json")
+        monkeypatch.setattr("asiai.engines.config.CONFIG_DIR", config_dir)
+        monkeypatch.setattr("asiai.engines.config.CONFIG_PATH", config_path)
+
+        upsert_engine("http://localhost:13305", "llamacpp", source="manual")
+
+        def mock_detect(url):
+            if url == "http://localhost:13305":
+                return "ollama", "0.16.1"
+            return "unknown", ""
+
+        with (
+            patch("asiai.engines.detect.detect_engine_type", side_effect=mock_detect),
+            patch("asiai.engines.detect.discover_via_processes", return_value=[]),
+        ):
+            engines = _discover_engines()
+
+        assert len(engines) == 1
+        assert isinstance(engines[0], LlamaCppEngine)
+        assert engines[0].name == "llamacpp"
+
+    def test_models_then_config_show_keeps_custom_name(self, capsys, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        config_dir = str(tmp_path / "asiai")
+        config_path = os.path.join(config_dir, "engines.json")
+        monkeypatch.setattr("asiai.engines.config.CONFIG_DIR", config_dir)
+        monkeypatch.setattr("asiai.engines.config.CONFIG_PATH", config_path)
+
+        assert (
+            main(["config", "add", "lemonade", "http://localhost:13305", "--label", "llamacpp"])
+            == 0
+        )
+        capsys.readouterr()
+
+        def mock_detect(url):
+            if url == "http://localhost:13305":
+                return "ollama", "0.16.1"
+            return "unknown", ""
+
+        with (
+            patch("asiai.engines.detect.detect_engine_type", side_effect=mock_detect),
+            patch("asiai.engines.detect.discover_via_processes", return_value=[]),
+            patch("asiai.engines.ollama.OllamaEngine.version", return_value="0.16.1"),
+            patch("asiai.engines.ollama.OllamaEngine.list_running", return_value=[]),
+        ):
+            assert main(["models"]) == 0
+        models_out = capsys.readouterr().out
+        assert "lemonade" in models_out
+        assert "ollama" not in models_out
+
+        assert main(["config", "show"]) == 0
+        show_out = capsys.readouterr().out
+        assert "lemonade" in show_out
+        assert "ollama" not in show_out

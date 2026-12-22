@@ -73,7 +73,7 @@ def _engine_classes() -> dict[str, type]:
 
 def _discover_engines(urls: list[str] | None = None) -> list:
     """Detect inference engines and return instantiated adapters."""
-    from asiai.engines.config import resolve_api_key
+    from asiai.engines.config import get_manual_engine_name, resolve_api_key
     from asiai.engines.detect import detect_engines
 
     engine_map = _engine_classes()
@@ -81,11 +81,17 @@ def _discover_engines(urls: list[str] | None = None) -> list:
     found = detect_engines(urls)
     engines = []
     for url, name, _version in found:
-        cls = engine_map.get(name)
+        manual_name = get_manual_engine_name(url)
+        cls = engine_map.get(manual_name) if manual_name else None
+        if cls is None:
+            cls = engine_map.get(name)
         if cls:
             # The key resolved for this URL is bound to this engine instance
             # and only ever sent to its own base_url.
-            engines.append(cls(url, api_key=resolve_api_key(url)))
+            instance = cls(url, api_key=resolve_api_key(url))
+            if manual_name and manual_name not in engine_map:
+                instance._custom_name = manual_name
+            engines.append(instance)
     return engines
 
 
